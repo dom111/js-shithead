@@ -3,9 +3,12 @@ import {
   ConnectionFailed,
   RoomNotFound,
   RoomRefused,
+  createMemberIdentity,
   createPipePair,
   defaultRtcConfiguration,
+  exportMemberIdentity,
   hostRoom,
+  importMemberIdentity,
   joinRoom,
   publicRendezvous,
   publicTrackers,
@@ -17,7 +20,9 @@ import type { Flip } from 'link-room/transport';
 import type {
   HostedRoom,
   JoinState,
+  MemberIdentity,
   MessagePipe,
+  Peer,
   SignallerStatus,
 } from 'link-room';
 import { GameHost } from '../game/host.ts';
@@ -30,7 +35,8 @@ import type { CardId, View } from '../game/shithead.ts';
 // host's own goes through a pipe in memory to the game on the same page, everyone else's through a data channel.
 
 const APP_ID = 'js-shithead',
-  STORE = 'shithead.p2p';
+  STORE = 'shithead.p2p',
+  ME = 'shithead.p2p.me';
 
 type Child = Node | string | null | undefined | false;
 
@@ -113,6 +119,7 @@ const app = document.getElementById('app')!,
   link = readRoomLink(location.href),
   status = h('p', { class: 'status', id: 'status' }),
   warnings = h('p', { class: 'note warning', id: 'warnings' }),
+  health = h('p', { class: 'note warning', id: 'health' }),
   say = (text: string): void => {
     status.textContent = text;
   },
@@ -131,7 +138,36 @@ const record: {
   lobby: Lobby | null;
   host: GameHost | null;
   connection: RTCPeerConnection | null;
-} = { views: [], lobby: null, host: null, connection: null };
+  // How each connection has stood, in order: a peer's id and its state.
+  states: string[];
+} = { views: [], lobby: null, host: null, connection: null, states: [] };
+
+// Who this tab is to a host, kept so that a player whose connection goes, or who loads the page again, can have
+//  their seat back. For the tab and not the browser: two tabs that were one player would each take the other's seat.
+const me = async (): Promise<MemberIdentity> => {
+  try {
+    const kept = sessionStorage.getItem(ME);
+
+    if (kept) {
+      return await importMemberIdentity(JSON.parse(kept));
+    }
+  } catch {
+    // Nothing kept that can be read: a new one will do.
+  }
+
+  const identity = await createMemberIdentity();
+
+  try {
+    sessionStorage.setItem(
+      ME,
+      JSON.stringify(await exportMemberIdentity(identity))
+    );
+  } catch {
+    // Nowhere to keep it: it lasts as long as the page.
+  }
+
+  return identity;
+};
 
 (globalThis as any).__shithead = record;
 
@@ -152,11 +188,17 @@ const card = (id: CardId | null, small = false): HTMLDivElement => {
     new Array(count).fill(0).map(() => card(null, small));
 
 const play = (
-  transport: Transport<Flip<HostProtocol>>,
-  pipe: MessagePipe,
+  first: Transport<Flip<HostProtocol>>,
+  firstPipe: MessagePipe,
   // With no room, the host is playing the computer alone, and nothing is connected to anything.
-  hosting: { host: GameHost; room?: HostedRoom; address?: string } | null
+  hosting: { host: GameHost; room?: HostedRoom; address?: string } | null,
+  // How a joiner gets to the host again when its connection has gone.
+  again?: () => Promise<Peer>
 ): void => {
+  let transport = first,
+    pipe = firstPipe,
+    left = false;
+
   const seats = h('ul', { class: 'seats', id: 'seats' }),
     table = h('div', { id: 'table' }),
     controls = h('div', { class: 'row' }),
@@ -173,10 +215,8 @@ const play = (
     'button',
     {
       id: 'start',
-      onclick: () => {
-        hosting!.room?.stopListening();
-        hosting!.host.start();
-      },
+      // The room goes on listening, for a player whose connection goes and who comes back for their seat.
+      onclick: () => hosting!.host.start(),
     },
     'Deal'
   );
@@ -340,39 +380,96 @@ const play = (
     );
   };
 
-  transport.receive('lobby', (data) => {
-    lobby = record.lobby = data;
+  const wire = (): void => {
+    transport.receive('lobby', (data) => {
+      lobby = record.lobby = data;
 
-    if (!data.started) {
-      say(
-        !hosting
-          ? 'You are in. Waiting for the host to deal…'
-          : hosting.room
-          ? 'Send the link to whoever you want to play. Seats nobody takes are played by the computer.'
-          : ''
-      );
+      if (!data.started) {
+        say(
+          !hosting
+            ? 'You are in. Waiting for the host to deal…'
+            : hosting.room
+            ? 'Send the link to whoever you want to play. Seats nobody takes are played by the computer.'
+            : ''
+        );
+      }
+
+      render();
+    });
+
+    transport.receive('view', (data) => {
+      view = data;
+      record.views.push(data);
+
+      render();
+
+      // Their own go, played as the computer would, for anyone who would rather watch.
+      if (auto.checked && data.winner === null && data.current === data.seat) {
+        setTimeout(() => {
+          if (view === data) {
+            const move = chooseMove(data);
+
+            send(move.cards, move.target);
+          }
+        }, 150);
+      }
+    });
+
+    pipe.onClose(gone);
+
+    if ('onState' in pipe) {
+      const { id } = pipe as Peer;
+
+      (pipe as Peer).onState((state) => {
+        record.states.push(`${id} ${state}`);
+        health.textContent =
+          state === 'unsteady'
+            ? 'The connection to the host is unsteady. Waiting for it…'
+            : '';
+      });
     }
 
-    render();
-  });
-
-  transport.receive('view', (data) => {
-    view = data;
-    record.views.push(data);
-
-    render();
-
-    // Their own go, played as the computer would, for anyone who would rather watch.
-    if (auto.checked && data.winner === null && data.current === data.seat) {
-      setTimeout(() => {
-        if (view === data) {
-          const move = chooseMove(data);
-
-          send(move.cards, move.target);
+    transport.request('hello', { name: settings.name }).then(
+      () => {
+        // Against the computer there is nobody to wait for.
+        if (hosting && !hosting.room && !hosting.host.started) {
+          hosting.host.start();
         }
-      }, 150);
+      },
+      (error) => say(error.message)
+    );
+  };
+
+  const gone = async (): Promise<void> => {
+    if (hosting) {
+      return;
     }
-  });
+
+    health.textContent = '';
+
+    for (let attempt = 0; again && !left && attempt < 3; attempt++) {
+      say('The connection to the host has gone. Trying to get back in…');
+
+      try {
+        const peer = await again();
+
+        transport.dispose();
+        transport = new Transport<Flip<HostProtocol>>(peer);
+        pipe = peer;
+        record.connection = peer.connection;
+
+        wire();
+
+        return;
+      } catch (error) {
+        if (error instanceof RoomRefused) {
+          break;
+        }
+      }
+    }
+
+    say('The connection to the host has gone, and the game with it.');
+  };
 
   auto.onchange = (): void => {
     if (view && auto.checked && view.current === view.seat) {
@@ -383,12 +480,9 @@ const play = (
   };
 
   // A page that is closed says so, where it gets the chance: otherwise the other end only learns it from silence.
-  addEventListener('pagehide', () => (hosting ? hosting.room?.close() : pipe.close()));
-
-  pipe.onClose(() => {
-    if (!hosting) {
-      say('The connection to the host has gone, and the game with it.');
-    }
+  addEventListener('pagehide', () => {
+    left = true;
+    hosting ? hosting.room?.close() : pipe.close();
   });
 
   const address = hosting?.address
@@ -417,20 +511,13 @@ const play = (
       ),
     status,
     warnings,
+    health,
     seats,
     table,
     controls
   );
 
-  transport.request('hello', { name: settings.name }).then(
-    () => {
-      // Against the computer there is nobody to wait for.
-      if (hosting && !hosting.room) {
-        hosting.host.start();
-      }
-    },
-    (error) => say(error.message)
-  );
+  wire();
 };
 
 const setup = (): void => {
@@ -489,27 +576,38 @@ const setup = (): void => {
         // A link that says where to meet is believed over this page's own settings: the host chose it.
         const addresses = link.via.length ? link.via : lines(settings.rendezvous);
 
-        const peer = await joinRoom({
-          appId: APP_ID,
-          secret: link.secret,
-          host: link.host,
-          signaller: signallerFor(addresses),
-          rtcConfiguration: rtcConfiguration(),
-          onWarning: warn,
-          onStatus: meeting,
-          onState: (state: JoinState) =>
-            say(
-              {
-                finding: 'Looking for the host…',
-                connecting: 'Found the host. Connecting…',
-                connected: 'Connected.',
-              }[state]
-            ),
-        });
+        const identity = await me(),
+          join = (returning: boolean): Promise<Peer> =>
+            joinRoom({
+              appId: APP_ID,
+              secret: link.secret,
+              host: link.host,
+              version: link.version,
+              identity,
+              signaller: signallerFor(addresses),
+              rtcConfiguration: rtcConfiguration(),
+              onWarning: warn,
+              onStatus: meeting,
+              ...(returning
+                ? { timeout: 20_000 }
+                : {
+                    onState: (state: JoinState) =>
+                      say(
+                        {
+                          finding: 'Looking for the host…',
+                          connecting: 'Found the host. Connecting…',
+                          connected: 'Connected.',
+                        }[state]
+                      ),
+                  }),
+            }),
+          peer = await join(false);
 
         record.connection = peer.connection;
 
-        play(new Transport<Flip<HostProtocol>>(peer), peer, null);
+        play(new Transport<Flip<HostProtocol>>(peer), peer, null, () =>
+          join(true)
+        );
 
         return;
       }
@@ -517,12 +615,24 @@ const setup = (): void => {
       const addresses = lines(settings.rendezvous),
         host = new GameHost({ seats: Number(seats.value) }),
         [near, far] = createPipePair(),
+        unsteady: Set<Peer> = new Set(),
         room = await hostRoom({
           appId: APP_ID,
           signaller: signallerFor(addresses),
           rtcConfiguration: rtcConfiguration(),
           maxPeers: Number(seats.value) - 1,
-          onPeer: (peer) => host.attach(peer),
+          onPeer: (peer) => {
+            host.attach(peer, peer.member);
+
+            peer.onState((state) => {
+              record.states.push(`${peer.id} ${state}`);
+
+              unsteady[state === 'unsteady' ? 'add' : 'delete'](peer);
+              health.textContent = unsteady.size
+                ? "A player's connection is unsteady. Waiting for it…"
+                : '';
+            });
+          },
           onWarning: warn,
           onStatus: meeting,
         });

@@ -15,7 +15,8 @@ npm run build && npm run serve
 ```
 
 Open the address it prints, host a game, and open the link in another browser or profile. Seats nobody takes are played
-by the computer, as is anyone who leaves.
+by the computer, as is anyone who leaves. A player whose connection goes is put back in their seat when their page
+finds the host again, which it tries by itself.
 
 - `game/` holds the rules (`shithead.ts`) and the host (`host.ts`), which sends each seat only what it may see.
 - `p2p/main.ts` is the page: one client for the host and for everyone who joins.

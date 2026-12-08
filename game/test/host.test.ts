@@ -17,7 +17,11 @@ type Client = {
 
 const tick = (time = 5): Promise<void> =>
     new Promise((resolve) => setTimeout(resolve, time)),
-  sit = async (host: GameHost, name: string): Promise<Client> => {
+  sit = async (
+    host: GameHost,
+    name: string,
+    member: string | null = null
+  ): Promise<Client> => {
     const [near, far] = createPipePair(),
       client: Client = {
         transport: new Transport<Flip<HostProtocol>>(far),
@@ -26,7 +30,7 @@ const tick = (time = 5): Promise<void> =>
         close: () => far.close(),
       };
 
-    host.attach(near);
+    host.attach(near, member);
 
     client.transport.receive('lobby', (lobby) => (client.lobby = lobby));
     client.transport.receive('view', (view) => client.views.push(view));
@@ -196,6 +200,42 @@ test('what a seat sends is never trusted to be well formed', async () => {
 
   await assert.rejects(anything.request('hello', null), /already have a seat/);
   assert.equal(host.game!.version, 0);
+
+  host.close();
+});
+
+test('a player whose connection goes has their seat back from the computer, and nobody else can have it', async () => {
+  const host = new GameHost({ seats: 3, thinking: 60_000 }),
+    ann = await sit(host, 'Ann', 'a'),
+    bob = await sit(host, 'Bob', 'b');
+
+  host.start();
+  await tick();
+
+  bob.close();
+  await tick();
+
+  assert.equal(ann.lobby?.seats[1].kind, 'computer');
+  assert.equal(ann.lobby?.seats[1].name, 'Bob');
+
+  // Somebody else, and somebody who doesn't say who they are.
+  await assert.rejects(sit(host, 'Eve', 'e'), /already started/);
+  await assert.rejects(sit(host, 'Eve'), /already started/);
+  // The computer that took the seat nobody sat in was never anybody.
+  assert.equal(ann.lobby?.seats[2].kind, 'computer');
+
+  const back = await sit(host, 'Robert', 'b');
+
+  await tick();
+
+  assert.equal(back.lobby?.you, 1);
+  assert.equal(back.lobby?.started, true);
+  assert.deepEqual(ann.lobby?.seats[1], { name: 'Bob', kind: 'human' });
+  assert.equal(back.views.at(-1)?.seat, 1);
+  assert.deepEqual(back.views.at(-1)?.hand, host.game!.viewFor(1).hand);
+
+  // And the seat is theirs alone: the same member asking again while sitting gets nothing.
+  await assert.rejects(sit(host, 'Bobby', 'b'), /already started/);
 
   host.close();
 });

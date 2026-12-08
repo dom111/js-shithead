@@ -12,6 +12,8 @@ import type { Random } from './shithead.ts';
 type Seat = {
   name: string;
   kind: SeatKind;
+  // Who sat here, where they said: it is how a player whose connection went gets the seat back from the computer.
+  member?: string | null;
   transport?: Transport<HostProtocol>;
 };
 
@@ -54,8 +56,12 @@ export class GameHost {
     return this.#game !== null;
   }
 
-  /** Gives whoever is at the far end of `pipe` the chance to sit down: they ask with `hello`. */
-  attach(pipe: MessagePipe): void {
+  /**
+   * Gives whoever is at the far end of `pipe` the chance to sit down: they ask with `hello`. `member` is who they
+   * are, if the room knows: once a game has started, only a member whose seat the computer took over may sit, in
+   * that seat.
+   */
+  attach(pipe: MessagePipe, member: string | null = null): void {
     const transport = new Transport<HostProtocol>(pipe);
 
     let seat = -1;
@@ -68,7 +74,29 @@ export class GameHost {
       }
 
       if (this.started) {
-        throw new Error('The game has already started.');
+        const back =
+          member === null
+            ? -1
+            : this.#seats.findIndex(
+                (taken) => taken.kind === 'computer' && taken.member === member
+              );
+
+        if (back === -1) {
+          // Nothing here for them, and a connection that stays would hold a place against whoever is coming back.
+          setTimeout(() => pipe.close(), 1000);
+
+          throw new Error('The game has already started.');
+        }
+
+        seat = back;
+        this.#seats[seat] = { ...this.#seats[seat], kind: 'human', transport };
+
+        queueMicrotask(() => {
+          this.#sendLobby();
+          this.#changed();
+        });
+
+        return { seat };
       }
 
       const free = this.#seats.findIndex(({ kind }) => kind === 'open');
@@ -82,6 +110,7 @@ export class GameHost {
       this.#seats[seat] = {
         name: String(name ?? '').trim().slice(0, 24) || `Player ${seat + 1}`,
         kind: 'human',
+        member,
         transport,
       };
 
@@ -114,13 +143,17 @@ export class GameHost {
     pipe.onClose(() => {
       transport.dispose();
 
-      if (seat === -1 || this.#closed) {
+      if (
+        seat === -1 ||
+        this.#closed ||
+        this.#seats[seat].transport !== transport
+      ) {
         return;
       }
 
       // Before the game a seat that empties is open again. Once it has started, the computer plays it out.
       this.#seats[seat] = this.started
-        ? { name: this.#seats[seat].name, kind: 'computer' }
+        ? { name: this.#seats[seat].name, kind: 'computer', member }
         : { name: '', kind: 'open' };
 
       this.#sendLobby();
