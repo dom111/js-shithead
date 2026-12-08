@@ -46,3 +46,5 @@ button.card.chosen { outline: .25rem solid #facc15; transform: translateY(-.5rem
 .player { padding: .5rem; border-radius: .5rem; margin: .5rem 0; background: rgba(15, 23, 42, .35); }
 .player.current { outline: 2px solid #facc15; }
 .player-name { font-weight: 600; margin-bottom: .25rem; }
+
+#warnings { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8rem; }

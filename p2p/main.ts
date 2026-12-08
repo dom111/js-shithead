@@ -549,6 +549,11 @@ const setup = (): void => {
           ? 'That game is full.'
           : (error as Error).message
       );
+
+      // What was tried, for whoever is working out why.
+      if (error instanceof ConnectionFailed && error.tried.length) {
+        warnings.textContent = ['What was tried:', ...error.tried].join('\n');
+      }
     }
   };
 

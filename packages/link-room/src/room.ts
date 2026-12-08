@@ -75,7 +75,54 @@ export class RoomNotFound extends Error {
 /** The host answered, and no connection could be made between the two networks. */
 export class ConnectionFailed extends Error {
   override name = 'ConnectionFailed';
+  /**
+   * What was tried, one line to each pair of addresses: for saying why, to somebody who can read it. It holds both
+   * ends' addresses, which each end was sent anyway.
+   */
+  readonly tried: string[];
+
+  constructor(message: string, tried: string[] = []) {
+    super(message);
+
+    this.tried = tried;
+  }
 }
+
+// Each pair of addresses a connection tried, and how far it got, while the connection is still there to ask.
+const tried = async (connection: RTCPeerConnection): Promise<string[]> => {
+  try {
+    const stats = [...(await connection.getStats()).values()] as any[],
+      byId = new Map(stats.map((stat) => [stat.id, stat])),
+      end = (candidate: any): string =>
+        candidate
+          ? `${candidate.candidateType} ${candidate.address ?? 'hidden'}:${candidate.port} ${candidate.protocol}`
+          : 'unknown',
+      sdp = (description: RTCSessionDescription | null, name: string): string =>
+        `${name}: ${
+          (description?.sdp.match(/^a=candidate:.*$/gm) ?? [])
+            .map((line) => line.split(' ').slice(4, 8).join(' '))
+            .join('; ') || 'no candidates'
+        }`,
+      pairs = stats
+        .filter(({ type }) => type === 'candidate-pair')
+        .map(
+          (pair) =>
+            `${end(byId.get(pair.localCandidateId))} to ${end(byId.get(pair.remoteCandidateId))}: ${
+              pair.state
+            }, ${pair.requestsSent ?? '?'} sent, ${pair.responsesReceived ?? '?'} answered, ${
+              pair.requestsReceived ?? '?'
+            } received`
+        );
+
+    return [
+      sdp(connection.localDescription, 'mine'),
+      sdp(connection.remoteDescription, 'theirs'),
+      ...(pairs.length ? pairs : ['no pair of addresses could be tried']),
+    ];
+  } catch {
+    return [];
+  }
+};
 
 /** The host answered, and would not let this peer in. */
 export class RoomRefused extends Error {
@@ -548,13 +595,44 @@ export const joinRoom = async ({
       if (answered) {
         onState?.('connecting');
 
+        // Asked the moment it fails, as a connection that has failed soon forgets what it tried.
+        let attempts: Promise<string[]> | null = null;
+
+        const failing = (): void => {
+          if (connection.connectionState === 'failed' || connection.iceConnectionState === 'failed') {
+            attempts ??= tried(connection);
+          }
+        };
+
+        connection.addEventListener('connectionstatechange', failing);
+        connection.addEventListener('iceconnectionstatechange', failing);
+
+        // And every so often before that, to have the last word from before it failed.
+        let latest: string[] = [];
+
+        const watching = setInterval(() => {
+          if (!attempts) {
+            tried(connection).then((lines) => {
+              if (lines.some((line) => line.includes(' to '))) {
+                latest = lines;
+              }
+            });
+          }
+        }, 1000);
+
         const open = await opened(connection, channel, connectTimeout, signal);
 
+        clearInterval(watching);
+        connection.removeEventListener('connectionstatechange', failing);
+        connection.removeEventListener('iceconnectionstatechange', failing);
         signal?.throwIfAborted();
 
         if (!open) {
+          const last = await (attempts ?? tried(connection));
+
           throw new ConnectionFailed(
-            'The host answered, but no connection could be made between the two networks.'
+            'The host answered, but no connection could be made between the two networks.',
+            last.some((line) => line.includes(' to ')) || !latest.length ? last : latest
           );
         }
 
