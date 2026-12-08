@@ -3,7 +3,7 @@ A JavaScript implementation of shithead
 
 The page plays two ways. **Play against the computer** needs nothing but the page: nothing is connected to anything.
 **Play with friends** is the same game between browsers, with no server: one player hosts and sends the others a link.
-That part is a proof of concept for [`packages/peer-room`](packages/peer-room), which does the connecting and knows
+That part is a proof of concept for [`packages/link-room`](packages/link-room), which does the connecting and knows
 nothing about cards.
 
 ```bash

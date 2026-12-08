@@ -314,7 +314,7 @@ test('a flood of offers costs the room a bounded amount, and a joiner part-way i
     }),
     { topic, key } = await deriveRoomKeys('test', room.secret),
     flood = new BroadcastChannel(
-      `peer-room:${Array.from(topic, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+      `link-room:${Array.from(topic, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
     );
 
   FakeConnection.connects = false;
@@ -346,7 +346,7 @@ test('a flood of offers costs the room a bounded amount, and a joiner part-way i
   const small = await hostRoom({ ...options('small'), maxPeers: 1, onPeer: () => {} }),
     keys = await deriveRoomKeys('small', small.secret),
     crowd = new BroadcastChannel(
-      `peer-room:${Array.from(keys.topic, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+      `link-room:${Array.from(keys.topic, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
     ),
     offers = await Promise.all(
       Array.from({ length: 20 }, (_, offer) =>

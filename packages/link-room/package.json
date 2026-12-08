@@ -1,0 +1,11 @@
+{
+  "name": "link-room",
+  "version": "0.0.0",
+  "description": "Rooms between browsers over WebRTC data channels, joined by a link. Not published yet.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./transport": "./src/transport.ts"
+  },
+  "license": "MIT"
+}

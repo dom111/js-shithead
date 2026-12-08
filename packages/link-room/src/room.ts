@@ -180,7 +180,7 @@ class RoomPeer extends FramedPipe implements Peer {
 // One channel, agreed by both sides beforehand rather than announced by one of them: ordered and reliable, which is
 //  what `createDataChannel` gives unless asked otherwise.
 const openChannel = (connection: RTCPeerConnection): RTCDataChannel =>
-  connection.createDataChannel('peer-room', { negotiated: true, id: 0 });
+  connection.createDataChannel('link-room', { negotiated: true, id: 0 });
 
 // Whether the channel opened: `false` when it closed, the connection failed, `timeout` passed or `signal` aborted.
 const opened = (

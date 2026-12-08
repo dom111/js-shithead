@@ -1,10 +1,10 @@
 // Tries the signaller against the public trackers: an offer out and an answer back through each, with no WebRTC.
-import { TrackerSignaller, publicTrackers, deriveRoomKeys, createRoomSecret } from '../packages/peer-room/src/index.ts';
+import { TrackerSignaller, publicTrackers, deriveRoomKeys, createRoomSecret } from '../packages/link-room/src/index.ts';
 
 const urls = process.argv.slice(2).length ? process.argv.slice(2) : publicTrackers;
 
 for (const url of urls) {
-  const { topic } = await deriveRoomKeys('peer-room-check', createRoomSecret()),
+  const { topic } = await deriveRoomKeys('link-room-check', createRoomSecret()),
     signaller = new TrackerSignaller([url], { retry: 2000 }),
     started = Date.now(),
     host = signaller.listen(topic, async (offer) => `re ${offer}`, { onWarning: (e) => console.log('  host warning:', e.message) }),

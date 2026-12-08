@@ -27,7 +27,7 @@ export class BroadcastChannelSignaller implements Signaller {
     onOffer: (offer: string) => Promise<string | null>,
     { onWarning }: SignallerEvents = {}
   ): SignallingSession {
-    const channel = new BroadcastChannel(`peer-room:${hex(topic)}`);
+    const channel = new BroadcastChannel(`link-room:${hex(topic)}`);
 
     let closed = false;
 
@@ -63,7 +63,7 @@ export class BroadcastChannelSignaller implements Signaller {
     offer: string,
     onAnswer: (answer: string) => void
   ): SignallingSession {
-    const channel = new BroadcastChannel(`peer-room:${hex(topic)}`),
+    const channel = new BroadcastChannel(`link-room:${hex(topic)}`),
       from = crypto.randomUUID(),
       post = (): void =>
         channel.postMessage({ kind: 'offer', from, offer } satisfies Message),

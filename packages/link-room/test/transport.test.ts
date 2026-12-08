@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RequestFailed, Transport, createPipePair } from '../src/index.ts';
-import type { ChannelData, Flip } from '../src/index.ts';
+import { createPipePair } from '../src/index.ts';
+import { RequestFailed, Transport } from '../src/transport.ts';
+import type { ChannelData, Flip } from '../src/transport.ts';
 
 type Host = {
   greet: ChannelData<string, never>;

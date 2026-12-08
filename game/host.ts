@@ -1,5 +1,5 @@
-import { Transport } from '../packages/peer-room/src/index.ts';
-import type { MessagePipe } from '../packages/peer-room/src/index.ts';
+import { Transport } from '../packages/link-room/src/transport.ts';
+import type { MessagePipe } from '../packages/link-room/src/index.ts';
 import type { HostProtocol, Lobby, SeatKind } from './protocol.ts';
 import { Shithead, chooseMove, maximumPlayers, minimumPlayers } from './shithead.ts';
 import type { Random } from './shithead.ts';

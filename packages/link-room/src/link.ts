@@ -109,7 +109,7 @@ export const deriveRoomKeys = async (
       name: 'HKDF',
       hash: 'SHA-256',
       salt: encoder.encode(appId),
-      info: encoder.encode(`peer-room/1/${info}`),
+      info: encoder.encode(`link-room/1/${info}`),
     });
 
   return {

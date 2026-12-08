@@ -5,18 +5,19 @@
 //   node tools/node-peer.ts host [seats] [page address]
 //   node tools/node-peer.ts join '<link>' [name]
 // @ts-ignore: the polyfill's types aren't the DOM's.
+import { Transport } from '../packages/link-room/src/transport.ts';
 import { RTCPeerConnection as NodePeerConnection } from 'node-datachannel/polyfill';
 import {
   TrackerSignaller,
-  Transport,
   defaultRtcConfiguration,
   hostRoom,
   joinRoom,
   publicTrackers,
   readRoomLink,
   roomLink,
-} from '../packages/peer-room/src/index.ts';
-import type { Flip, Peer } from '../packages/peer-room/src/index.ts';
+} from '../packages/link-room/src/index.ts';
+import type { Flip } from '../packages/link-room/src/transport.ts';
+import type { Peer } from '../packages/link-room/src/index.ts';
 import { GameHost } from '../game/host.ts';
 import type { HostProtocol } from '../game/protocol.ts';
 import { chooseMove } from '../game/shithead.ts';

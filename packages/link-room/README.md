@@ -1,21 +1,22 @@
-# peer-room
+# link-room
 
 Rooms between browsers, joined by a link, over WebRTC data channels. One page hosts; the others join it and get a
 connection straight to the host. There is no server to run.
 
-`peer-room` is a working name. This isn't published: it lives here so it can be tried, and is written to be lifted
-into a repository of its own.
+This isn't published yet: it lives here so it can be tried, and is written to be lifted into a repository of its own.
+It is written for browsers. It runs in Node too if you pass in an `RTCPeerConnection`, which is not tested beyond
+this repository's tools.
 
 ```ts
 import {
   TrackerSignaller,
-  Transport,
   hostRoom,
   joinRoom,
   publicTrackers,
   readRoomLink,
   roomLink,
-} from 'peer-room';
+} from 'link-room';
+import { Transport } from 'link-room/transport';
 
 const signaller = new TrackerSignaller(publicTrackers);
 
@@ -56,7 +57,7 @@ await host.request('hello', { name: 'Kit' }); // { welcome: 'Kit' }
   own, and TURN servers go in the same place).
 - **A peer is a `MessagePipe`:** whole messages, in order. Messages are framed to 16 KiB and held back while the
   channel is full, and a peer that sends one larger than 16 MiB is cut off.
-- **`Transport`** adds named channels and requests with replies over any pipe, including `createPipePair()`'s
+- **`Transport`**, from `link-room/transport`, adds named channels and requests with replies over any pipe, including `createPipePair()`'s
   in-memory one, which is how a host treats its own player like any other.
 
 ## Options

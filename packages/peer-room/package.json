@@ -1,8 +1,0 @@
-{
-  "name": "peer-room",
-  "version": "0.0.0",
-  "description": "Rooms between browsers over WebRTC data channels, joined by a link. Working name: not published.",
-  "type": "module",
-  "exports": "./src/index.ts",
-  "license": "MIT"
-}

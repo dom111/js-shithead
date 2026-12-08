@@ -1,10 +1,10 @@
+import { Transport } from '../packages/link-room/src/transport.ts';
 import {
   BroadcastChannelSignaller,
   ConnectionFailed,
   RoomNotFound,
   RoomRefused,
   TrackerSignaller,
-  Transport,
   createPipePair,
   defaultRtcConfiguration,
   hostRoom,
@@ -12,14 +12,14 @@ import {
   publicTrackers,
   readRoomLink,
   roomLink,
-} from '../packages/peer-room/src/index.ts';
+} from '../packages/link-room/src/index.ts';
+import type { Flip } from '../packages/link-room/src/transport.ts';
 import type {
-  Flip,
   HostedRoom,
   JoinState,
   MessagePipe,
   Signaller,
-} from '../packages/peer-room/src/index.ts';
+} from '../packages/link-room/src/index.ts';
 import { GameHost } from '../game/host.ts';
 import type { HostProtocol, Lobby } from '../game/protocol.ts';
 import { chooseMove, isJoker, value } from '../game/shithead.ts';
