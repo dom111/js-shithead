@@ -1,2 +1,27 @@
 # js-shithead
 A JavaScript implementation of shithead
+
+## Playing with friends
+
+`p2p.html` is the same game between browsers, with no server: one player hosts and sends the others a link. It is a
+proof of concept for [`packages/peer-room`](packages/peer-room), which does the connecting and knows nothing about
+cards.
+
+```bash
+npm install
+```
+
+```bash
+npm run build && npm run serve
+```
+
+Open the address it prints, host a game, and open the link in another browser or profile. Seats nobody takes are played
+by the computer, as is anyone who leaves.
+
+- `game/` holds the rules (`shithead.ts`) and the host (`host.ts`), which sends each seat only what it may see.
+- `p2p/main.ts` is the page: one client for the host and for everyone who joins.
+- `npm test` runs the unit tests, and `npm run e2e` plays whole games in real browsers (`npx playwright install
+  chromium` first, or set `CHROMIUM` to a Chromium you have).
+- `node tools/live-check.ts` hosts and joins through the public trackers and STUN servers and says what happened.
+
+The original single-player page, `index.html`, is as it was.

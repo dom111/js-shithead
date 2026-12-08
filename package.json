@@ -1,0 +1,20 @@
+{
+  "name": "js-shithead",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild p2p/main.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/p2p.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"packages/*/test/*.test.ts\" \"game/test/*.test.ts\"",
+    "e2e": "npm run build && node --test --test-concurrency=1 \"e2e/*.test.ts\"",
+    "serve": "node tools/serve.ts",
+    "tracker": "bittorrent-tracker --ws --port 8000"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "bittorrent-tracker": "^11.2.1",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.50.0",
+    "typescript": "~5.9.3"
+  }
+}
