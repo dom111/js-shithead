@@ -106,11 +106,15 @@ test('three browsers play a game to its end through one link, none of them sent 
   const all = await Promise.all([hattie, ...joiners].map(views)),
     winner = all[0].at(-1)!.winner;
 
-  all.forEach((seen, seat) => {
+  all.forEach((seen) => {
     assert.equal(seen.at(-1)!.winner, winner);
-    assert.ok(seen.every((view) => view.seat === seat));
+    assert.ok(seen.every((view) => view.seat === seen[0].seat));
     assert.ok(seen.length > 5);
   });
+
+  // The host has the first seat, and the two who joined together have the other two, in whichever order they arrived.
+  assert.equal(all[0][0].seat, 0);
+  assert.deepEqual(all.map((seen) => seen[0].seat).sort(), [0, 1, 2]);
 
   // Nothing a seat was sent names a card that, at that version of the game, was in another seat's hand: each seat's
   //  own views say what it held then.

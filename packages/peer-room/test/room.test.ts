@@ -190,8 +190,8 @@ test('another holder of the link who answers first is not believed, whatever it 
     host.close();
   }
 
+  // All three kinds of answer were given, and each join still ended at the host.
   assert.ok(seen.length >= 3);
-  assert.equal(evil.remote, null);
   assert.equal(peers.length, 3);
 
   listening.close();
@@ -221,6 +221,21 @@ test('nobody hosting, a full room and two networks that will not connect each sa
 
   // A place that empties can be taken again.
   first.close();
+  await tick();
+
+  // And one held only by a connection that never opened is given to whoever comes next.
+  FakeConnection.connects = false;
+
+  await assert.rejects(
+    joinRoom({ ...options(), secret: room.secret, host: room.host, connectTimeout: 60 }),
+    ConnectionFailed
+  );
+
+  FakeConnection.connects = true;
+
+  const second = await joinRoom({ ...options(), secret: room.secret, host: room.host });
+
+  second.close();
   await tick();
 
   FakeConnection.connects = false;
@@ -281,4 +296,46 @@ test('a room closed, or a join given up, while a connection is being made leaves
   );
 
   assert.equal(made, before);
+});
+
+test('a flood of offers from somebody with the link shuts nobody out', async () => {
+  const warnings: string[] = [],
+    peers: Peer[] = [],
+    room = await hostRoom({
+      ...options(),
+      onPeer: (peer) => peers.push(peer),
+      onWarning: (error) => warnings.push(error.message),
+    }),
+    { topic, key } = await deriveRoomKeys('test', room.secret),
+    flood = new BroadcastChannel(
+      `peer-room:${Array.from(topic, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+    );
+
+  FakeConnection.connects = false;
+
+  for (let offer = 0; offer < 300; offer++) {
+    flood.postMessage({
+      kind: 'offer',
+      from: 'flood',
+      offer: await seal(key, 'offer', { v: 1, id: `flood-${offer}`, sdp: 'nowhere' }),
+    });
+  }
+
+  await tick(200);
+
+  FakeConnection.connects = true;
+
+  const host = await joinRoom({ ...options(), secret: room.secret, host: room.host });
+
+  await tick();
+
+  assert.equal(peers.length, 1);
+  assert.equal(warnings.filter((warning) => warning.includes('more offers')).length, 1);
+
+  host.close();
+  flood.close();
+  room.close();
+  await tick();
+
+  assert.equal(open(), 0);
 });

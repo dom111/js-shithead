@@ -149,4 +149,28 @@ test('a peer that never ends a message, or sends too large a one, is cut off', (
   sender.send('x'.repeat(5000));
 
   assert.ok(small.closed);
+
+  // Frames that carry nothing, or next to nothing, are counted for what holding them costs.
+  for (const size of [1, 2]) {
+    const [, end] = pair(),
+      pipe = new FramedPipe(end, { maximumMessage: 1000 });
+
+    for (let frame = 0; frame < 5000 && !pipe.closed; frame++) {
+      end.emit('message', { data: new Uint8Array(size).buffer });
+    }
+
+    assert.equal(pipe.closed, size === 2);
+  }
+
+  // A message of exactly the most allowed arrives, and one over it is refused where it is sent.
+  const [first, second] = pair(),
+    limited = new FramedPipe(first, { maximumMessage: 50_000 }),
+    taker = new FramedPipe(second, { maximumMessage: 50_000 }),
+    whole: unknown[] = [];
+
+  taker.onMessage((message) => whole.push(message));
+  limited.send('x'.repeat(49_998));
+
+  assert.equal((whole[0] as string).length, 49_998);
+  assert.throws(() => limited.send('x'.repeat(49_999)), RangeError);
 });

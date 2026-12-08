@@ -26,7 +26,9 @@ export interface DataChannelLike {
 export const maximumFrame = 16 * 1024;
 
 const MORE = 0,
-  END = 1;
+  END = 1,
+  // What holding one received frame is counted as, over its bytes.
+  FRAME_COST = 64;
 
 export type FramedPipeOptions = {
   codec?: Codec;
@@ -47,6 +49,8 @@ export class FramedPipe implements MessagePipe {
   #parts: Uint8Array[] = [];
   #partsSize = 0;
   #maximumMessage: number;
+  // What the frames of the largest message allowed are counted as, over its bytes, when sent in full frames.
+  #allowance: number;
   #messages: Listeners<[unknown]> = new Listeners();
   #closes: Listeners<[]> = new Listeners();
   #closed = false;
@@ -65,6 +69,8 @@ export class FramedPipe implements MessagePipe {
     }
 
     this.#maximumMessage = maximumMessage;
+    this.#allowance =
+      (Math.ceil(maximumMessage / (frame - 1)) + 1) * (FRAME_COST + 1);
     this.#channel = channel;
     this.#codec = codec;
     this.#frame = frame;
@@ -92,6 +98,12 @@ export class FramedPipe implements MessagePipe {
 
     const bytes = this.#codec.encode(message),
       size = this.#frame - 1;
+
+    if (bytes.length > this.#maximumMessage) {
+      throw new RangeError(
+        `A message may be ${this.#maximumMessage} bytes, and this one is ${bytes.length}.`
+      );
+    }
 
     for (let offset = 0; offset === 0 || offset < bytes.length; offset += size) {
       const part = bytes.subarray(offset, offset + size),
@@ -139,16 +151,23 @@ export class FramedPipe implements MessagePipe {
   }
 
   #receive(data: unknown): void {
-    if (!(data instanceof ArrayBuffer) || data.byteLength === 0) {
+    if (this.#closed || !(data instanceof ArrayBuffer) || data.byteLength === 0) {
       return;
     }
 
     const frame = new Uint8Array(data);
 
-    this.#parts.push(frame.subarray(1));
-    this.#partsSize += frame.length - 1;
+    // A frame that carries nothing and ends nothing is only there to be counted, so it isn't kept.
+    if (frame.length === 1 && frame[0] !== END) {
+      return;
+    }
 
-    if (this.#partsSize > this.#maximumMessage) {
+    this.#parts.push(frame.subarray(1));
+    // Each part costs more to hold than its bytes, so a message made of very many very small frames is counted as
+    //  what it costs, not what it carries.
+    this.#partsSize += frame.length + FRAME_COST;
+
+    if (this.#partsSize > this.#maximumMessage + this.#allowance) {
       this.close();
 
       return;

@@ -29,6 +29,8 @@ export class BroadcastChannelSignaller implements Signaller {
   ): SignallingSession {
     const channel = new BroadcastChannel(`peer-room:${hex(topic)}`);
 
+    let closed = false;
+
     channel.onmessage = ({ data }: MessageEvent<Message>): void => {
       if (data?.kind !== 'offer') {
         return;
@@ -36,7 +38,7 @@ export class BroadcastChannelSignaller implements Signaller {
 
       onOffer(data.offer).then(
         (answer) => {
-          if (answer !== null) {
+          if (answer !== null && !closed) {
             channel.postMessage({
               kind: 'answer',
               to: data.from,
@@ -48,7 +50,12 @@ export class BroadcastChannelSignaller implements Signaller {
       );
     };
 
-    return { close: () => channel.close() };
+    return {
+      close: () => {
+        closed = true;
+        channel.close();
+      },
+    };
   }
 
   offer(

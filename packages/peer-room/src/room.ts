@@ -89,7 +89,7 @@ export class RoomRefused extends Error {
   }
 }
 
-type SealedOffer = { v: 1; id: string; at: number; sdp: string };
+type SealedOffer = { v: 1; id: string; sdp: string };
 type SealedAnswer = {
   v: 1;
   id: string;
@@ -97,11 +97,11 @@ type SealedAnswer = {
   refused?: string;
 } & Partial<Signed>;
 
-// How far an offer's time may be from the host's clock, either way: longer than any offer is tried for, with room
-//  for two clocks that disagree. An answer is remembered for as long, so an offer said again inside that time gets
-//  the answer it got before, and one said again after it is too old to be taken.
-const OFFER_AGE = 10 * 60_000,
-  // How many offers' answers are remembered at once. A room that is sent more than this is being flooded.
+// How long the answer to an offer is remembered: a joiner says its offer again until it is answered, for no longer
+//  than an offer is tried for.
+const REMEMBERED = 2 * 60_000,
+  // How many offers' answers are remembered at once. Past this the oldest is forgotten, so a flood of offers costs the
+  //  room a bounded amount and can't shut anyone out.
   ANSWERS = 256;
 
 const isOffer = (value: unknown): value is SealedOffer =>
@@ -110,7 +110,6 @@ const isOffer = (value: unknown): value is SealedOffer =>
     (value as SealedOffer).v === 1 &&
     typeof (value as SealedOffer).id === 'string' &&
     (value as SealedOffer).id.length <= 64 &&
-    typeof (value as SealedOffer).at === 'number' &&
     typeof (value as SealedOffer).sdp === 'string',
   isAnswer = (value: unknown): value is SealedAnswer =>
     typeof value === 'object' &&
@@ -197,20 +196,37 @@ const opened = (
       return;
     }
 
-    const settle = (open: boolean) => (): void => {
+    if (
+      signal?.aborted ||
+      channel.readyState === 'closed' ||
+      connection.connectionState === 'closed'
+    ) {
+      resolve(false);
+
+      return;
+    }
+
+    const yes = (): void => settle(true),
+      no = (): void => settle(false),
+      state = (): void => {
+        if (['failed', 'closed'].includes(connection.connectionState)) {
+          settle(false);
+        }
+      },
+      settle = (open: boolean): void => {
         clearTimeout(timer);
+        channel.removeEventListener('open', yes);
+        channel.removeEventListener('close', no);
+        connection.removeEventListener('connectionstatechange', state);
+        signal?.removeEventListener('abort', no);
         resolve(open);
       },
-      timer = setTimeout(settle(false), timeout);
+      timer = setTimeout(no, timeout);
 
-    channel.addEventListener('open', settle(true));
-    channel.addEventListener('close', settle(false));
-    connection.addEventListener('connectionstatechange', () => {
-      if (['failed', 'closed'].includes(connection.connectionState)) {
-        settle(false)();
-      }
-    });
-    signal?.addEventListener('abort', settle(false));
+    channel.addEventListener('open', yes);
+    channel.addEventListener('close', no);
+    connection.addEventListener('connectionstatechange', state);
+    signal?.addEventListener('abort', no);
   });
 
 /** Opens a room and listens for peers until it is closed. With no `secret`, a new one is made. */
@@ -241,14 +257,19 @@ export const hostRoom = async ({
     peers: Set<Peer> = new Set(),
     // Connections that have been answered and haven't opened yet.
     connecting: Set<RTCPeerConnection> = new Set(),
-    // The answer to each offer, by the offer's id: a joiner says its offer again until it hears back, and through
+    // The answer to each offer, by the offer itself: a joiner says its offer again until it hears back, and through
     //  every tracker, and each of those must get the one answer.
     answers: Map<
       string,
-      { sdp: string; answer: Promise<string>; timer: ReturnType<typeof setTimeout> }
-    > = new Map();
+      { answer: Promise<string>; timer: ReturnType<typeof setTimeout> }
+    > = new Map(),
+    forget = (offer: string): void => {
+      clearTimeout(answers.get(offer)?.timer);
+      answers.delete(offer);
+    };
 
-  let closed = false;
+  let closed = false,
+    flooded = false;
 
   const sealed = async (
       offer: SealedOffer,
@@ -261,11 +282,25 @@ export const hostRoom = async ({
         ...(await sign(signing, signedPart(offer, part))),
       } satisfies SealedAnswer),
     accept = async (offer: SealedOffer): Promise<string> => {
-      if (peers.size + connecting.size >= maxPeers) {
+      if (peers.size >= maxPeers) {
         return sealed(offer, { refused: 'full' });
       }
 
-      const connection = new PeerConnection(rtcConfiguration);
+      // A place taken only by a connection still being made goes to the newcomer: one that was going to open has
+      //  nearly always done so by now, and one that never will mustn't keep anybody out.
+      if (peers.size + connecting.size >= maxPeers) {
+        const [oldest] = connecting;
+
+        connecting.delete(oldest);
+        oldest.close();
+      }
+
+      const connection = new PeerConnection(rtcConfiguration),
+        stillOpen = (): void => {
+          if (closed || !connecting.has(connection)) {
+            throw new Error('The connection was given up before it was made.');
+          }
+        };
 
       connecting.add(connection);
 
@@ -273,13 +308,16 @@ export const hostRoom = async ({
         const channel = openChannel(connection);
 
         await connection.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+        stillOpen();
         await connection.setLocalDescription(await connection.createAnswer());
+        stillOpen();
         await gathered(connection, gatherTimeout);
+        stillOpen();
 
         opened(connection, channel, connectTimeout).then((open) => {
-          connecting.delete(connection);
+          const waiting = connecting.delete(connection);
 
-          if (!open || closed) {
+          if (!open || closed || !waiting || peers.size >= maxPeers) {
             connection.close();
 
             return;
@@ -307,39 +345,44 @@ export const hostRoom = async ({
     async (text) => {
       const offer = await unseal(key, 'offer', text);
 
-      // Not sealed with this room's key (somebody else's, or a tracker's own traffic), or too old to be anything
-      //  but a recording played back.
-      if (
-        closed ||
-        !isOffer(offer) ||
-        Math.abs(Date.now() - offer.at) > OFFER_AGE
-      ) {
+      // Not sealed with this room's key: somebody else's, or a tracker's own traffic.
+      if (closed || !isOffer(offer)) {
         return null;
       }
 
-      const known = answers.get(offer.id);
+      // The id and the description together, so nobody can have another's answer, or keep it from them, by borrowing
+      //  their id.
+      const name = `${offer.id}\n${offer.sdp}`,
+        known = answers.get(name);
 
       if (known) {
-        // The same id on a different offer is somebody trying to have another's answer.
-        return known.sdp === offer.sdp ? known.answer : null;
+        return known.answer;
       }
 
       if (answers.size >= ANSWERS) {
-        return null;
+        forget(answers.keys().next().value!);
+
+        if (!flooded) {
+          flooded = true;
+
+          onWarning?.(
+            new Error('The room is being sent more offers than it can remember.')
+          );
+        }
       }
 
       const answer = accept(offer);
 
-      answers.set(offer.id, {
-        sdp: offer.sdp,
+      answers.set(name, {
         answer,
-        timer: setTimeout(() => answers.delete(offer.id), OFFER_AGE * 2),
+        timer: setTimeout(() => answers.delete(name), REMEMBERED),
       });
 
       // An offer that couldn't be answered may be tried again.
       answer.catch(() => {
-        clearTimeout(answers.get(offer.id)?.timer);
-        answers.delete(offer.id);
+        if (answers.get(name)?.answer === answer) {
+          forget(name);
+        }
       });
 
       return answer;
@@ -427,9 +470,10 @@ export const joinRoom = async ({
       const offer = { id, sdp: connection.localDescription!.sdp },
         text = await seal(key, 'offer', {
           v: 1,
-          at: Date.now(),
           ...offer,
         } satisfies SealedOffer);
+
+      signal?.throwIfAborted();
 
       // `true` once the host has answered, `false` when this offer's time ran out unanswered.
       const answered = await new Promise<boolean>((resolve, reject) => {
@@ -437,6 +481,12 @@ export const joinRoom = async ({
 
         abort = (): void => reject(signal!.reason);
         signal?.addEventListener('abort', abort);
+
+        if (signal?.aborted) {
+          abort();
+
+          return;
+        }
 
         timer = setTimeout(
           () => resolve(false),
