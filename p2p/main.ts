@@ -1,25 +1,25 @@
-import { Transport } from '../packages/link-room/src/transport.ts';
+import { Transport } from 'link-room/transport';
 import {
-  BroadcastChannelSignaller,
   ConnectionFailed,
   RoomNotFound,
   RoomRefused,
-  TrackerSignaller,
   createPipePair,
   defaultRtcConfiguration,
   hostRoom,
   joinRoom,
+  publicRendezvous,
   publicTrackers,
   readRoomLink,
   roomLink,
-} from '../packages/link-room/src/index.ts';
-import type { Flip } from '../packages/link-room/src/transport.ts';
+  signallerFor,
+} from 'link-room';
+import type { Flip } from 'link-room/transport';
 import type {
   HostedRoom,
   JoinState,
   MessagePipe,
-  Signaller,
-} from '../packages/link-room/src/index.ts';
+  SignallerStatus,
+} from 'link-room';
 import { GameHost } from '../game/host.ts';
 import type { HostProtocol, Lobby } from '../game/protocol.ts';
 import { chooseMove, isJoker, value } from '../game/shithead.ts';
@@ -30,7 +30,6 @@ import type { CardId, View } from '../game/shithead.ts';
 // host's own goes through a pipe in memory to the game on the same page, everyone else's through a data channel.
 
 const APP_ID = 'js-shithead',
-  LOCAL = 'local',
   STORE = 'shithead.p2p';
 
 type Child = Node | string | null | undefined | false;
@@ -61,7 +60,7 @@ const fill = (parent: Element, ...children: Child[]): void =>
 
 type Settings = {
   name: string;
-  // Tracker addresses, one to a line, or `local` for pages of this browser only.
+  // Where to meet, one to a line: trackers, `nostr+` relays, `mqtt+` brokers, or `local` for pages of this browser only.
   rendezvous: string;
   // STUN and TURN servers: addresses one to a line, or a JSON list of `RTCIceServer`s.
   ice: string;
@@ -83,8 +82,11 @@ const query = new URLSearchParams(location.search),
     name: query.get('name') ?? stored.name ?? '',
     rendezvous:
       query.get('rendezvous')?.split(',').join('\n') ??
-      stored.rendezvous ??
-      publicTrackers.join('\n'),
+      // What this page used before it knew of anything but trackers is not a choice anyone made.
+      (stored.rendezvous === publicTrackers.join('\n')
+        ? undefined
+        : stored.rendezvous) ??
+      publicRendezvous.join('\n'),
     ice:
       query.get('ice')?.split(',').join('\n') ?? stored.ice ?? defaultIce,
   },
@@ -93,10 +95,6 @@ const query = new URLSearchParams(location.search),
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean),
-  signallerFor = (addresses: string[]): Signaller =>
-    addresses.includes(LOCAL)
-      ? new BroadcastChannelSignaller()
-      : new TrackerSignaller(addresses),
   rtcConfiguration = (): RTCConfiguration => {
     const text = settings.ice.trim();
 
@@ -118,8 +116,13 @@ const app = document.getElementById('app')!,
   say = (text: string): void => {
     status.textContent = text;
   },
-  warn = (error: Error): void => {
-    warnings.textContent = error.message;
+  // One meeting place dropping is nothing to a player while another is there, so it goes to the console.
+  warn = (error: Error): void => console.warn(error.message),
+  meeting = ({ failing, total }: SignallerStatus): void => {
+    warnings.textContent =
+      failing === total
+        ? "Can't reach anywhere to meet other players just now, so nobody can join. Still trying…"
+        : '';
   };
 
 // What a test reads to see what this page was sent.
@@ -493,6 +496,7 @@ const setup = (): void => {
           signaller: signallerFor(addresses),
           rtcConfiguration: rtcConfiguration(),
           onWarning: warn,
+          onStatus: meeting,
           onState: (state: JoinState) =>
             say(
               {
@@ -520,6 +524,7 @@ const setup = (): void => {
           maxPeers: Number(seats.value) - 1,
           onPeer: (peer) => host.attach(peer),
           onWarning: warn,
+          onStatus: meeting,
         });
 
       record.host = host;
@@ -534,7 +539,7 @@ const setup = (): void => {
           host: room.host,
           // Only where it differs from what a page would use by itself, to keep the link short.
           via:
-            addresses.join() === publicTrackers.join() ? [] : addresses,
+            addresses.join() === publicRendezvous.join() ? [] : addresses,
         }),
       });
     } catch (error) {
@@ -588,7 +593,7 @@ const setup = (): void => {
         h(
           'label',
           { htmlFor: 'rendezvous' },
-          'Rendezvous: WebSocket trackers, one to a line, or "local" for this browser only'
+          'Where to meet, one to a line: a WebSocket tracker, a Nostr relay as nostr+wss://…, an MQTT broker as mqtt+wss://…, or "local" for this browser only'
         ),
       !link?.via.length && rendezvous,
       h(

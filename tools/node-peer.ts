@@ -5,19 +5,19 @@
 //   node tools/node-peer.ts host [seats] [page address]
 //   node tools/node-peer.ts join '<link>' [name]
 // @ts-ignore: the polyfill's types aren't the DOM's.
-import { Transport } from '../packages/link-room/src/transport.ts';
+import { Transport } from 'link-room/transport';
 import { RTCPeerConnection as NodePeerConnection } from 'node-datachannel/polyfill';
 import {
-  TrackerSignaller,
   defaultRtcConfiguration,
   hostRoom,
   joinRoom,
-  publicTrackers,
+  publicRendezvous,
+  signallerFor,
   readRoomLink,
   roomLink,
-} from '../packages/link-room/src/index.ts';
-import type { Flip } from '../packages/link-room/src/transport.ts';
-import type { Peer } from '../packages/link-room/src/index.ts';
+} from 'link-room';
+import type { Flip } from 'link-room/transport';
+import type { Peer } from 'link-room';
 import { GameHost } from '../game/host.ts';
 import type { HostProtocol } from '../game/protocol.ts';
 import { chooseMove } from '../game/shithead.ts';
@@ -28,6 +28,8 @@ const [role, ...rest] = process.argv.slice(2),
   log = (...parts: unknown[]): void =>
     console.log(`[${((Date.now() - started) / 1000).toFixed(1)}s]`, ...parts),
   onWarning = (error: Error): void => log('warning:', error.message),
+  // `RENDEZVOUS=nostr+wss://relay.example,…` meets somewhere other than the public defaults.
+  rendezvous = process.env.RENDEZVOUS?.split(',') ?? publicRendezvous,
   // Which kinds of address the connection ended up using, where the implementation will say.
   route = async (peer: Peer): Promise<unknown> => {
     try {
@@ -48,7 +50,7 @@ if (role === 'host') {
     game = new GameHost({ seats, thinking: 200 }),
     room = await hostRoom({
       appId: 'js-shithead',
-      signaller: new TrackerSignaller(publicTrackers),
+      signaller: signallerFor(rendezvous),
       rtcConfiguration: defaultRtcConfiguration,
       RTCPeerConnection,
       maxPeers: seats,
@@ -100,7 +102,7 @@ if (role === 'host') {
       appId: 'js-shithead',
       secret: link.secret,
       host: link.host,
-      signaller: new TrackerSignaller(link.via.length ? link.via : publicTrackers),
+      signaller: signallerFor(link.via.length ? link.via : rendezvous),
       rtcConfiguration: defaultRtcConfiguration,
       RTCPeerConnection,
       onWarning,

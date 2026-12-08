@@ -1,4 +1,4 @@
-import type { ChannelData } from '../packages/link-room/src/transport.ts';
+import type { ChannelData } from 'link-room/transport';
 import type { CardId, PlayResult, View } from './shithead.ts';
 
 export type SeatKind = 'human' | 'computer' | 'open';

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPipePair } from '../../packages/link-room/src/index.ts';
-import { Transport } from '../../packages/link-room/src/transport.ts';
-import type { Flip } from '../../packages/link-room/src/transport.ts';
+import { createPipePair } from 'link-room';
+import { Transport } from 'link-room/transport';
+import type { Flip } from 'link-room/transport';
 import { GameHost } from '../host.ts';
 import type { HostProtocol, Lobby } from '../protocol.ts';
 import { chooseMove } from '../shithead.ts';
