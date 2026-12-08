@@ -441,7 +441,15 @@ const setup = (): void => {
     settings.ice = ice.value;
 
     try {
-      localStorage.setItem(STORE, JSON.stringify(settings));
+      // What the address set is for this visit only: a link mustn't be able to change what is kept.
+      localStorage.setItem(
+        STORE,
+        JSON.stringify({
+          name: settings.name,
+          rendezvous: query.has('rendezvous') ? stored.rendezvous : settings.rendezvous,
+          ice: query.has('ice') ? stored.ice : settings.ice,
+        })
+      );
     } catch {
       // Nowhere to keep them: they are asked for again next time.
     }
@@ -457,6 +465,7 @@ const setup = (): void => {
         const peer = await joinRoom({
           appId: APP_ID,
           secret: link.secret,
+          host: link.host,
           signaller: signallerFor(addresses),
           rtcConfiguration: rtcConfiguration(),
           onWarning: warn,
@@ -495,8 +504,10 @@ const setup = (): void => {
       play(new Transport<Flip<HostProtocol>>(far), far, {
         host,
         room,
-        address: roomLink(location.href.split('#')[0], {
+        // Only the page's own address: what this host set in its query is its own business, not its guests'.
+        address: roomLink(location.origin + location.pathname, {
           secret: room.secret,
+          host: room.host,
           // Only where it differs from what a page would use by itself, to keep the link short.
           via:
             addresses.join() === publicTrackers.join() ? [] : addresses,

@@ -66,7 +66,7 @@ export class TrackerSignaller implements Signaller {
     urls: string[],
     {
       copies = 5,
-      retry = 3000,
+      retry = 5000,
       reconnect = 1000,
       WebSocket: WebSocketClass = globalThis.WebSocket,
     }: TrackerSignallerOptions = {}
@@ -87,7 +87,7 @@ export class TrackerSignaller implements Signaller {
     onOffer: (offer: string) => Promise<string | null>,
     events: SignallerEvents = {}
   ): SignallingSession {
-    return this.#session(topic, events, (send, peerId) => ({
+    return this.#session(topic, events, (send, self) => ({
       // A tracker forgets a peer that stops announcing, so the host says it is still there as often as it is asked
       //  to, or every minute when it isn't told.
       every: (interval) => Math.min(Math.max(interval ?? 60, 10), 120) * 1000,
@@ -101,7 +101,7 @@ export class TrackerSignaller implements Signaller {
         if (
           typeof offer !== 'string' ||
           typeof from !== 'string' ||
-          from === peerId
+          from === self()
         ) {
           return;
         }
@@ -154,15 +154,14 @@ export class TrackerSignaller implements Signaller {
     { onWarning }: SignallerEvents,
     role: (
       send: (fields: object) => void,
-      peerId: string
+      self: () => string
     ) => {
       every: (interval?: number) => number;
       announce: (first: boolean) => void;
       message: (message: TrackerMessage) => void;
     }
   ): SignallingSession {
-    const infoHash = binary(topic),
-      peerId = randomId();
+    const infoHash = binary(topic);
 
     if (topic.length !== 20) {
       throw new RangeError('A tracker topic is 20 bytes.');
@@ -174,7 +173,9 @@ export class TrackerSignaller implements Signaller {
       let socket: WebSocket | null = null,
         timer: ReturnType<typeof setTimeout> | undefined,
         delay = this.#reconnect,
-        announced = false;
+        // A name of its own for each socket: a tracker that hears the old one close after the new one has announced
+        //  would otherwise take the room off its list.
+        peerId = randomId();
 
       const { every, announce, message } = role((fields) => {
           if (socket?.readyState === 1) {
@@ -190,35 +191,40 @@ export class TrackerSignaller implements Signaller {
               })
             );
           }
-        }, peerId),
+        }, () => peerId),
         again = (interval?: number): void => {
           clearTimeout(timer);
 
           timer = setTimeout(() => {
-            announce(!announced);
-            announced = true;
+            announce(false);
             again(interval);
           }, every(interval));
+        },
+        retry = (): void => {
+          clearTimeout(timer);
+
+          timer = setTimeout(connect, delay);
+          delay = Math.min(delay * 2, 60_000);
         },
         connect = (): void => {
           if (closed) {
             return;
           }
 
+          peerId = randomId();
+
           try {
             socket = new this.#WebSocket(url);
           } catch (error) {
             onWarning?.(error as Error);
+            retry();
 
             return;
           }
 
-          announced = false;
-
           socket.onopen = (): void => {
             delay = this.#reconnect;
             announce(true);
-            announced = true;
             again();
           };
 
@@ -228,6 +234,10 @@ export class TrackerSignaller implements Signaller {
             try {
               parsed = JSON.parse(String(data));
             } catch {
+              return;
+            }
+
+            if (typeof parsed !== 'object' || parsed === null) {
               return;
             }
 
@@ -263,9 +273,7 @@ export class TrackerSignaller implements Signaller {
             }
 
             onWarning?.(new Error(`Lost the connection to ${url}.`));
-
-            timer = setTimeout(connect, delay);
-            delay = Math.min(delay * 2, 60_000);
+            retry();
           };
 
           // A failure to connect closes the socket too, which is where it is handled.

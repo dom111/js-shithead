@@ -61,7 +61,7 @@ test('a joiner that arrives before the host is answered once the host is there',
   host.close();
 });
 
-test('with other joiners in the swarm, each still reaches the host, and only the host answers', async () => {
+test('with other joiners in the swarm, each still reaches the host', async () => {
   const topic = await topicFor(),
     signaller = new TrackerSignaller([url], { retry: 50 }),
     host = signaller.listen(topic, async (offer) => `host:${offer}`),

@@ -160,3 +160,30 @@ test('a view shows a seat nothing that is hidden from it, all through games the 
     );
   }
 });
+
+test('eights and jokers with two players, and jokers played together or given to nobody', () => {
+  const two = new Shithead(['a', 'b'], seeded(5));
+
+  // With two players an eight comes straight back round.
+  two.players[0].hand = ['8C', '3C', '3D'];
+  two.play(0, ['8C']);
+  assert.equal(two.current, 0);
+
+  const three = new Shithead(['a', 'b', 'c'], seeded(6));
+
+  // Two jokers together still go to the one player named.
+  three.players[0].hand = ['J1', 'J2', '3C'];
+  assert.deepEqual(three.play(0, ['J1', 'J2'], 2), { ok: true, outcome: 'played' });
+  assert.equal(three.current, 2);
+
+  // A joker given to nobody, to oneself or to nobody who is playing goes to the next player.
+  for (const target of [undefined, 2, 7, -1, 1.5]) {
+    const game = new Shithead(['a', 'b', 'c'], seeded(7));
+
+    game.current = 2;
+    game.players[2].hand = ['J1', '3C', '3D'];
+    game.play(2, ['J1'], target);
+
+    assert.equal(game.current, 0);
+  }
+});

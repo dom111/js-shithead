@@ -12,7 +12,7 @@ import type { View } from '../game/shithead.ts';
 // server is used (`ice=none`): on one machine the host candidates are enough, so this shows the link, the sealed
 // signalling, the channel and the game, and says nothing of getting through a NAT.
 
-let browser: Browser, tracker: any, site: { port: number; close(): void }, base: string;
+let browser: Browser, tracker: any, site: { port: number; close(): void }, base: string, query: string;
 
 before(async () => {
   tracker = new Server({ udp: false, http: false, ws: true, stats: false });
@@ -23,6 +23,7 @@ before(async () => {
   base = `http://127.0.0.1:${site.port}/p2p.html?ice=none&rendezvous=ws://127.0.0.1:${
     tracker.ws.address().port
   }`;
+  query = '?ice=none';
 
   browser = await chromium.launch(
     process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}
@@ -34,6 +35,10 @@ after(async () => {
   site?.close();
   tracker?.close();
 });
+
+// A link as a guest opens it, with what these tests need of the page added: no STUN, and perhaps the computer's hand.
+const guest = (link: string, extra = ''): string =>
+  link.replace('#', `${query}${extra}#`);
 
 const open = async (url: string, name: string): Promise<Page> => {
     const page = await (await browser.newContext()).newPage();
@@ -64,18 +69,18 @@ const open = async (url: string, name: string): Promise<Page> => {
       { timeout: 60_000 }
     );
 
-test('three browsers play a game to its end through one link, each shown only its own cards', async () => {
+test('three browsers play a game to its end through one link, none of them sent another\'s hand', async () => {
   const { page: hattie, link } = await host(3, '&auto'),
     url = new URL(link);
 
   // The secret is in the fragment and nowhere else, and the link says where to meet, as it isn't the default.
-  assert.match(url.hash, /room=[\w-]{22}/);
+  assert.match(url.hash, /room=[\w-]{22}\.[\w-]{22}/);
   assert.ok(url.hash.includes('via='));
-  assert.ok(!url.search.includes('room'));
+  assert.equal(url.search, '');
 
   const joiners = await Promise.all([
-    open(`${link}`.replace('?', '?auto&'), 'Jo'),
-    open(`${link}`.replace('?', '?auto&'), 'Kit'),
+    open(guest(link, '&auto'), 'Jo'),
+    open(guest(link, '&auto'), 'Kit'),
   ]);
 
   await hattie.waitForFunction(
@@ -135,7 +140,7 @@ test('three browsers play a game to its end through one link, each shown only it
 
 test('a seat nobody takes and a player who leaves are both played by the computer', async () => {
   const { page: hattie, link } = await host(3, '&auto'),
-    jo = await open(link, 'Jo');
+    jo = await open(guest(link), 'Jo');
 
   await jo.waitForFunction(() => (globalThis as any).__shithead.lobby);
   await hattie.click('#start');
@@ -155,13 +160,13 @@ test('a seat nobody takes and a player who leaves are both played by the compute
   await won(hattie);
 });
 
-test('a link to a room nobody hosts says so, and a full room turns a player away', async () => {
+test('a full room turns a player away, and a host that goes is noticed', async () => {
   const { page: hattie, link } = await host(2),
-    jo = await open(link, 'Jo');
+    jo = await open(guest(link), 'Jo');
 
   await jo.waitForFunction(() => (globalThis as any).__shithead.lobby);
 
-  const late = await open(link, 'Late');
+  const late = await open(guest(link), 'Late');
 
   await late.waitForFunction(
     () => document.getElementById('status')!.textContent === 'That game is full.'

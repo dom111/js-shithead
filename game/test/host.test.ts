@@ -120,7 +120,7 @@ test('a game is played to its end over the transport, and no seat is ever sent w
   host.close();
 });
 
-test("a seat can't play out of turn, or for anyone else, and a player who leaves is played by the computer", async () => {
+test("a seat can't play out of turn, and a player who leaves is played by the computer", async () => {
   const host = new GameHost({ seats: 2, thinking: 0 }),
     ann = await sit(host, 'Ann'),
     bob = await sit(host, 'Bob');
@@ -159,6 +159,42 @@ test("a seat can't play out of turn, or for anyone else, and a player who leaves
   while (game.winner === null) {
     await tick();
   }
+
+  host.close();
+});
+
+test('a host that is closed plays no further', async () => {
+  const host = new GameHost({ seats: 3, thinking: 0 }),
+    ann = await sit(host, 'Ann');
+
+  host.start();
+  await tick();
+
+  const version = host.game!.version;
+
+  host.close();
+  await tick(50);
+
+  assert.equal(host.game!.version, version);
+  assert.ok(ann.transport.pipe.closed);
+});
+
+test('what a seat sends is never trusted to be well formed', async () => {
+  const host = new GameHost({ seats: 2, thinking: 0 }),
+    ann = await sit(host, 'Ann'),
+    anything = ann.transport as any;
+
+  host.start();
+  await tick();
+
+  for (const data of [null, 7, { cards: 'AC' }, { cards: [{}], target: 'x' }, { cards: [null, 1] }]) {
+    const result = await anything.request('play', data).catch((error: Error) => error);
+
+    assert.ok(result instanceof Error || result.ok === false);
+  }
+
+  await assert.rejects(anything.request('hello', null), /already have a seat/);
+  assert.equal(host.game!.version, 0);
 
   host.close();
 });

@@ -34,6 +34,8 @@ export type FramedPipeOptions = {
   frame?: number;
   /** How much may wait in the channel's own buffer before frames are held back here, in bytes. */
   highWaterMark?: number;
+  /** The largest message accepted, in bytes: a peer that sends more, or never ends a message, is cut off. */
+  maximumMessage?: number;
 };
 
 export class FramedPipe implements MessagePipe {
@@ -43,6 +45,8 @@ export class FramedPipe implements MessagePipe {
   #highWaterMark: number;
   #queue: ArrayBuffer[] = [];
   #parts: Uint8Array[] = [];
+  #partsSize = 0;
+  #maximumMessage: number;
   #messages: Listeners<[unknown]> = new Listeners();
   #closes: Listeners<[]> = new Listeners();
   #closed = false;
@@ -53,8 +57,14 @@ export class FramedPipe implements MessagePipe {
       codec = jsonCodec,
       frame = maximumFrame,
       highWaterMark = 1024 * 1024,
+      maximumMessage = 16 * 1024 * 1024,
     }: FramedPipeOptions = {}
   ) {
+    if (!(frame >= 2)) {
+      throw new RangeError('A frame is at least two bytes.');
+    }
+
+    this.#maximumMessage = maximumMessage;
     this.#channel = channel;
     this.#codec = codec;
     this.#frame = frame;
@@ -115,7 +125,16 @@ export class FramedPipe implements MessagePipe {
       this.#channel.readyState === 'open' &&
       this.#channel.bufferedAmount <= this.#highWaterMark
     ) {
-      this.#channel.send(this.#queue.shift()!);
+      try {
+        this.#channel.send(this.#queue[0]);
+      } catch {
+        // Half a message can't be taken back, and the rest would be read as nonsense: the pipe is done.
+        this.close();
+
+        return;
+      }
+
+      this.#queue.shift();
     }
   }
 
@@ -127,10 +146,19 @@ export class FramedPipe implements MessagePipe {
     const frame = new Uint8Array(data);
 
     this.#parts.push(frame.subarray(1));
+    this.#partsSize += frame.length - 1;
+
+    if (this.#partsSize > this.#maximumMessage) {
+      this.close();
+
+      return;
+    }
 
     if (frame[0] !== END) {
       return;
     }
+
+    this.#partsSize = 0;
 
     const parts = this.#parts.splice(0),
       whole = new Uint8Array(
@@ -162,6 +190,7 @@ export class FramedPipe implements MessagePipe {
 
     this.#closed = true;
     this.#queue.length = 0;
+    this.#parts.length = 0;
     this.#closes.emit();
   }
 }

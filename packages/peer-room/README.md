@@ -30,11 +30,13 @@ const room = await hostRoom({
   },
 });
 
-showToPlayer(roomLink(location.href, { secret: room.secret }));
+showToPlayer(roomLink(location.href, { secret: room.secret, host: room.host }));
 
 // Whoever opens the link
-const { secret } = readRoomLink(location.href)!,
-  host = new Transport(await joinRoom({ appId: 'my-game', secret, signaller }));
+const { secret, host: hostId } = readRoomLink(location.href)!,
+  host = new Transport(
+    await joinRoom({ appId: 'my-game', secret, host: hostId, signaller })
+  );
 
 await host.request('hello', { name: 'Kit' }); // { welcome: 'Kit' }
 ```
@@ -48,10 +50,12 @@ await host.request('hello', { name: 'Kit' }); // { welcome: 'Kit' }
   of the same browser, for trying things out. Anything with `listen` and `offer` can stand in.
 - **Offers and answers are sealed** with the link's key before a signaller sees them, so it can't read them or swap
   the keys in them, and needn't be trusted.
+- **The host signs its answers** with a key of its own, which the link names. Everyone the link was given to has the
+  room's key, so without this any of them could answer a newcomer in the host's place.
 - **The connection** is direct, using the STUN servers in `rtcConfiguration` (two public ones unless you give your
   own, and TURN servers go in the same place).
-- **A peer is a `MessagePipe`:** whole messages of any size, in order. Messages are framed to 16 KiB and held back
-  while the channel is full.
+- **A peer is a `MessagePipe`:** whole messages, in order. Messages are framed to 16 KiB and held back while the
+  channel is full, and a peer that sends one larger than 16 MiB is cut off.
 - **`Transport`** adds named channels and requests with replies over any pipe, including `createPipePair()`'s
   in-memory one, which is how a host treats its own player like any other.
 
@@ -66,6 +70,8 @@ await host.request('hello', { name: 'Kit' }); // { welcome: 'Kit' }
 | `gatherTimeout`    | both                   | 4000 ms            | How long to wait for ICE candidates before sending what there is   |
 | `connectTimeout`   | both                   | 30 000 ms          | How long a connection may take once answered                       |
 | `secret`           | `hostRoom`, `joinRoom` | a new one, to host | The room                                                           |
+| `host`             | `joinRoom`             | required           | The id of the host's key, from the link                            |
+| `identity`         | `hostRoom`             | a new one          | The host's signing key: keep it for old links to go on working     |
 | `maxPeers`         | `hostRoom`             | no limit           | Later joiners get `RoomRefused`                                    |
 | `timeout`          | `joinRoom`             | 60 000 ms          | How long to look for the host before `RoomNotFound`                |
 | `signal`           | `joinRoom`             |                    | An `AbortSignal` to give up with                                   |
@@ -78,6 +84,8 @@ wouldn't connect: some won't without a TURN server) or `RoomRefused`.
 - **Get through every NAT.** With STUN alone some pairs of networks can't connect. Give it a TURN server if you have
   one.
 - **Stop the host cheating.** The host's page holds whatever it holds.
+- **Keep out anyone who has the link.** The link is the invitation: whoever has it can join, until the room is full
+  or stops listening.
 - **Notice a vanished peer quickly.** A page that closes cleanly says so; one that is killed is noticed when ICE gives
   up, tens of seconds later. Send your own heartbeat if that matters.
 - **Connect joiners to each other.** It is a star, with the host in the middle.

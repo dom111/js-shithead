@@ -93,7 +93,7 @@ test('frames wait while the channel is full, and go when it drains', () => {
   assert.equal((received[0] as string).length, 200_000);
 });
 
-test('closing either end closes the pipe, once', () => {
+test('a pipe whose channel closes is closed, once, and its other end is left alone', () => {
   const [near, far] = pair(),
     sender = new FramedPipe(near),
     receiver = new FramedPipe(far);
@@ -108,4 +108,45 @@ test('closing either end closes the pipe, once', () => {
   assert.ok(receiver.closed);
   assert.throws(() => receiver.send('late'));
   assert.ok(!sender.closed);
+});
+
+test('messages of every size round a frame boundary arrive as sent', () => {
+  const [near, far] = pair(),
+    sender = new FramedPipe(near, { frame: 8 }),
+    receiver = new FramedPipe(far, { frame: 8 }),
+    received: unknown[] = [],
+    // The JSON of a string of n characters is n + 2 bytes, and a frame of 8 carries 7.
+    sent = [0, 4, 5, 6, 11, 12, 13, 19].map((length) => 'x'.repeat(length));
+
+  receiver.onMessage((message) => received.push(message));
+  sent.forEach((message) => sender.send(message));
+
+  assert.deepEqual(received, sent);
+  assert.ok(near.sent.every((size) => size >= 1 && size <= 8));
+  assert.throws(() => new FramedPipe(near, { frame: 1 }), RangeError);
+});
+
+test('a peer that never ends a message, or sends too large a one, is cut off', () => {
+  const [near, far] = pair(),
+    receiver = new FramedPipe(far, { maximumMessage: 100_000 }),
+    received: unknown[] = [];
+
+  receiver.onMessage((message) => received.push(message));
+
+  // Frames that each say more is to come, as a peer out to fill the host's memory would send.
+  for (let frame = 0; frame < 20 && !receiver.closed; frame++) {
+    far.emit('message', { data: new Uint8Array(16_384).buffer });
+  }
+
+  assert.ok(receiver.closed);
+  assert.equal(far.readyState, 'closed');
+  assert.deepEqual(received, []);
+
+  const [one, two] = pair(),
+    sender = new FramedPipe(one),
+    small = new FramedPipe(two, { maximumMessage: 1000 });
+
+  sender.send('x'.repeat(5000));
+
+  assert.ok(small.closed);
 });

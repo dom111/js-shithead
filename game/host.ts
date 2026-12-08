@@ -30,6 +30,7 @@ export class GameHost {
   #thinking: number;
   #random: Random;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #closed = false;
 
   constructor({ seats, thinking = 700, random = Math.random }: GameHostOptions) {
     if (seats < minimumPlayers || seats > maximumPlayers) {
@@ -59,7 +60,9 @@ export class GameHost {
 
     let seat = -1;
 
-    transport.answer('hello', ({ name }) => {
+    transport.answer('hello', (data) => {
+      const name = (data as { name?: unknown } | null)?.name;
+
       if (seat !== -1) {
         throw new Error('You already have a seat.');
       }
@@ -82,13 +85,15 @@ export class GameHost {
         transport,
       };
 
-      // After the reply, so a seat knows which it is before it hears who else is here.
+      // Once this has returned and the seat is the caller's. The lobby may reach it before this reply does.
       queueMicrotask(() => this.#sendLobby());
 
       return { seat };
     });
 
-    transport.answer('play', ({ cards, target }) => {
+    transport.answer('play', (data) => {
+      const { cards, target } = (data ?? {}) as { cards?: unknown; target?: number };
+
       if (seat === -1 || !this.#game) {
         throw new Error('There is no game to play in yet.');
       }
@@ -109,7 +114,7 @@ export class GameHost {
     pipe.onClose(() => {
       transport.dispose();
 
-      if (seat === -1) {
+      if (seat === -1 || this.#closed) {
         return;
       }
 
@@ -153,6 +158,7 @@ export class GameHost {
   }
 
   close(): void {
+    this.#closed = true;
     clearTimeout(this.#timer);
 
     this.#seats.forEach(({ transport }) => transport?.pipe.close());
@@ -176,7 +182,7 @@ export class GameHost {
   #changed(): void {
     const game = this.#game;
 
-    if (!game) {
+    if (!game || this.#closed) {
       return;
     }
 

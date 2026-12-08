@@ -15,7 +15,7 @@ export const toBase64Url = (bytes: Uint8Array): string =>
     .replace(/=+$/, '');
 
 export const fromBase64Url = (text: string): Uint8Array => {
-  if (!/^[A-Za-z0-9_-]*$/.test(text)) {
+  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
     throw new TypeError('Not base64url text.');
   }
 
@@ -33,6 +33,8 @@ export const createRoomSecret = (bytes: number = minimumSecretBytes): string =>
 
 export type RoomLinkDetails = {
   secret: string;
+  // Which host to believe: the id of the key its answers are signed with (`hostIdOf`).
+  host: string;
   // Where to meet, when it isn't where the page would look by itself: rendezvous addresses, in the order to try.
   via: string[];
 };
@@ -43,13 +45,13 @@ export type RoomLinkDetails = {
  */
 export const roomLink = (
   page: string | URL,
-  { secret, via = [] }: { secret: string; via?: string[] },
+  { secret, host, via = [] }: { secret: string; host: string; via?: string[] },
   parameter: string = 'room'
 ): string => {
   const url = new URL(page),
     fragment = new URLSearchParams(url.hash.replace(/^#/, ''));
 
-  fragment.set(parameter, secret);
+  fragment.set(parameter, `${secret}.${host}`);
   fragment.delete('via');
   via.forEach((address) => fragment.append('via', address));
 
@@ -64,13 +66,13 @@ export const readRoomLink = (
   parameter: string = 'room'
 ): RoomLinkDetails | null => {
   const fragment = new URLSearchParams(new URL(link).hash.replace(/^#/, '')),
-    secret = fragment.get(parameter);
+    [secret, host, ...rest] = (fragment.get(parameter) ?? '').split('.');
 
-  if (!secret) {
+  if (!secret || !host || rest.length > 0) {
     return null;
   }
 
-  return { secret, via: fragment.getAll('via') };
+  return { secret, host, via: fragment.getAll('via') };
 };
 
 export type RoomKeys = {
@@ -173,5 +175,87 @@ export const unseal = async (
     );
   } catch {
     return null;
+  }
+};
+
+// The host's identity.
+//
+// The room's key is shared by everyone the link was given to, so it can't say which of them is the host: any of them
+// could answer a newcomer's offer first and sit between that newcomer and the game. So the host also has a signing key
+// of its own. The link names it, by a hash of its public half, and a joiner believes only an answer that key signed.
+// The signature covers the offer it answers and the answer's description, fingerprint and all, so it can't be moved
+// to another connection.
+
+const SIGNING = { name: 'ECDSA', namedCurve: 'P-256' } as const,
+  SIGNATURE = { name: 'ECDSA', hash: 'SHA-256' } as const;
+
+export type HostIdentity = CryptoKeyPair;
+
+export const createHostIdentity = (): Promise<HostIdentity> =>
+  crypto.subtle.generateKey(SIGNING, false, ['sign', 'verify']);
+
+const publicKeyOf = async ({ publicKey }: HostIdentity): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.exportKey('raw', publicKey));
+
+const idOfKey = async (publicKey: Uint8Array): Promise<string> =>
+  toBase64Url(
+    new Uint8Array(
+      await crypto.subtle.digest('SHA-256', publicKey as BufferSource)
+    ).subarray(0, 16)
+  );
+
+/** The name a link gives a host's key: the first 128 bits of the SHA-256 of its public half. */
+export const hostIdOf = async (identity: HostIdentity): Promise<string> =>
+  idOfKey(await publicKeyOf(identity));
+
+export type Signed = {
+  // The signer's public key, and its signature of what was signed, both base64url.
+  key: string;
+  signature: string;
+};
+
+export const sign = async (
+  identity: HostIdentity,
+  value: unknown
+): Promise<Signed> => ({
+  key: toBase64Url(await publicKeyOf(identity)),
+  signature: toBase64Url(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        SIGNATURE,
+        identity.privateKey,
+        encoder.encode(JSON.stringify(value))
+      )
+    )
+  ),
+});
+
+/** Whether `signed` is the signature of `value` by the host a link names as `hostId`. */
+export const verify = async (
+  hostId: string,
+  signed: Partial<Signed> | undefined,
+  value: unknown
+): Promise<boolean> => {
+  try {
+    if (typeof signed?.key !== 'string' || typeof signed.signature !== 'string') {
+      return false;
+    }
+
+    const raw = fromBase64Url(signed.key);
+
+    if ((await idOfKey(raw)) !== hostId) {
+      return false;
+    }
+
+    return await crypto.subtle.verify(
+      SIGNATURE,
+      await crypto.subtle.importKey('raw', raw as BufferSource, SIGNING, false, [
+        'verify',
+      ]),
+      fromBase64Url(signed.signature) as BufferSource,
+      encoder.encode(JSON.stringify(value))
+    );
+  } catch {
+    return false;
   }
 };
