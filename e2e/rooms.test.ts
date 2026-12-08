@@ -20,7 +20,7 @@ before(async () => {
   await new Promise<void>((resolve) => tracker.listen(0, '127.0.0.1', resolve));
 
   site = await serve(0);
-  base = `http://127.0.0.1:${site.port}/p2p.html?ice=none&rendezvous=ws://127.0.0.1:${
+  base = `http://127.0.0.1:${site.port}/?ice=none&rendezvous=ws://127.0.0.1:${
     tracker.ws.address().port
   }`;
   query = '?ice=none';
@@ -181,4 +181,38 @@ test('a full room turns a player away, and a host that goes is noticed', async (
   await jo.waitForFunction(() =>
     document.getElementById('status')!.textContent!.includes('has gone')
   );
+});
+
+test('a game against the computer is played to its end with nothing connected to anything', async () => {
+  const page = await (await browser.newContext()).newPage(),
+    asked: string[] = [],
+    sockets: string[] = [];
+
+  page.on('pageerror', (error) => {
+    throw error;
+  });
+  page.on('websocket', (socket) => sockets.push(socket.url()));
+  page.on('request', (request) => asked.push(request.url()));
+
+  // A rendezvous that isn't there: against the computer it is never asked for.
+  await page.goto(
+    `http://127.0.0.1:${site.port}/?rendezvous=ws://127.0.0.1:1&seats=2&auto`
+  );
+  await page.fill('#name', 'Solo');
+  await page.click('#solo');
+  await won(page);
+
+  const seen = await views(page);
+
+  assert.ok(seen.length > 5);
+  assert.equal(seen[0].players.length, 2);
+  assert.equal(await page.locator('#link').count(), 0);
+  assert.deepEqual(sockets, []);
+  assert.ok(asked.every((url) => url.startsWith(`http://127.0.0.1:${site.port}/`)));
+  assert.equal(
+    await page.evaluate(() => (globalThis as any).__shithead.connection ?? null),
+    null
+  );
+
+  await page.context().close();
 });

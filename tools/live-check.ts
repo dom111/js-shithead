@@ -19,7 +19,7 @@ const site = await serve(0),
   };
 
 try {
-  const host = await open(`http://127.0.0.1:${site.port}/p2p.html?seats=2`, 'Host');
+  const host = await open(`http://127.0.0.1:${site.port}/?seats=2`, 'Host');
 
   await host.waitForSelector('#link');
 

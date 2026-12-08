@@ -8,7 +8,7 @@ import { serve } from './serve.ts';
 
 const [role, argument] = process.argv.slice(2),
   site = await serve(0),
-  page_ = `http://127.0.0.1:${site.port}/p2p.html`,
+  page_ = `http://127.0.0.1:${site.port}/`,
   browser = await chromium.launch(
     process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}
   ),

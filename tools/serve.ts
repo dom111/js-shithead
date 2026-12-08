@@ -53,5 +53,5 @@ export const serve = (port: number): Promise<{ port: number; close(): void }> =>
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { port } = await serve(Number(process.env.PORT ?? 8081));
 
-  console.log(`http://127.0.0.1:${port}/p2p.html`);
+  console.log(`http://127.0.0.1:${port}/`);
 }

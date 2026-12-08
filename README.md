@@ -1,11 +1,10 @@
 # js-shithead
 A JavaScript implementation of shithead
 
-## Playing with friends
-
-`p2p.html` is the same game between browsers, with no server: one player hosts and sends the others a link. It is a
-proof of concept for [`packages/peer-room`](packages/peer-room), which does the connecting and knows nothing about
-cards.
+The page plays two ways. **Play against the computer** needs nothing but the page: nothing is connected to anything.
+**Play with friends** is the same game between browsers, with no server: one player hosts and sends the others a link.
+That part is a proof of concept for [`packages/peer-room`](packages/peer-room), which does the connecting and knows
+nothing about cards.
 
 ```bash
 npm install
@@ -26,4 +25,5 @@ by the computer, as is anyone who leaves.
 - `node tools/node-peer.ts` (no browser) and `node tools/browser-peer.ts` (the page, headless) each host a game or
   join one from its link and play it out, for trying a connection between two machines.
 
-The original single-player page, `index.html`, is as it was.
+The computer plays as it did on the original single-player page, which this one replaces: its lowest card that beats
+the pile, and every card of that value.

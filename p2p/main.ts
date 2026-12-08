@@ -151,7 +151,8 @@ const card = (id: CardId | null, small = false): HTMLDivElement => {
 const play = (
   transport: Transport<Flip<HostProtocol>>,
   pipe: MessagePipe,
-  hosting: { host: GameHost; room: HostedRoom; address: string } | null
+  // With no room, the host is playing the computer alone, and nothing is connected to anything.
+  hosting: { host: GameHost; room?: HostedRoom; address?: string } | null
 ): void => {
   const seats = h('ul', { class: 'seats', id: 'seats' }),
     table = h('div', { id: 'table' }),
@@ -170,7 +171,7 @@ const play = (
     {
       id: 'start',
       onclick: () => {
-        hosting!.room.stopListening();
+        hosting!.room?.stopListening();
         hosting!.host.start();
       },
     },
@@ -341,9 +342,11 @@ const play = (
 
     if (!data.started) {
       say(
-        hosting
+        !hosting
+          ? 'You are in. Waiting for the host to deal…'
+          : hosting.room
           ? 'Send the link to whoever you want to play. Seats nobody takes are played by the computer.'
-          : 'You are in. Waiting for the host to deal…'
+          : ''
       );
     }
 
@@ -377,7 +380,7 @@ const play = (
   };
 
   // A page that is closed says so, where it gets the chance: otherwise the other end only learns it from silence.
-  addEventListener('pagehide', () => (hosting ? hosting.room.close() : pipe.close()));
+  addEventListener('pagehide', () => (hosting ? hosting.room?.close() : pipe.close()));
 
   pipe.onClose(() => {
     if (!hosting) {
@@ -385,14 +388,15 @@ const play = (
     }
   });
 
-  const address = hosting
+  const address = hosting?.address
     ? h('input', { type: 'text', id: 'link', readOnly: true, value: hosting.address })
     : null;
 
   fill(
     app,
     h('h1', {}, 'Shithead'),
-    hosting &&
+    address &&
+      hosting &&
       h(
         'div',
         { class: 'row' },
@@ -401,7 +405,7 @@ const play = (
           'button',
           {
             onclick: () => {
-              navigator.clipboard?.writeText(hosting.address);
+              navigator.clipboard?.writeText(address.value);
               address!.select();
             },
           },
@@ -415,9 +419,15 @@ const play = (
     controls
   );
 
-  transport.request('hello', { name: settings.name }).catch((error) => {
-    say(error.message);
-  });
+  transport.request('hello', { name: settings.name }).then(
+    () => {
+      // Against the computer there is nobody to wait for.
+      if (hosting && !hosting.room) {
+        hosting.host.start();
+      }
+    },
+    (error) => say(error.message)
+  );
 };
 
 const setup = (): void => {
@@ -431,7 +441,21 @@ const setup = (): void => {
     ),
     rendezvous = h('textarea', { id: 'rendezvous', value: settings.rendezvous }),
     ice = h('textarea', { id: 'ice', value: settings.ice }),
-    go = h('button', { id: 'go' }, link ? 'Join the game' : 'Host a game');
+    go = h('button', { id: 'go' }, link ? 'Join the game' : 'Play with friends'),
+    solo = h('button', { id: 'solo' }, 'Play against the computer');
+
+  // Every other seat is the computer's, and nothing leaves this page: no rendezvous, no STUN and no connection.
+  solo.onclick = (): void => {
+    settings.name = name.value.trim();
+
+    const host = new GameHost({ seats: Number(seats.value) }),
+      [near, far] = createPipePair();
+
+    record.host = host;
+    host.attach(near);
+
+    play(new Transport<Flip<HostProtocol>>(far), far, { host });
+  };
 
   seats.value = query.get('seats') ?? '3';
 
@@ -530,7 +554,7 @@ const setup = (): void => {
 
   fill(
     app,
-    h('h1', {}, link ? 'Join a game of Shithead' : 'Host a game of Shithead'),
+    h('h1', {}, link ? 'Join a game of Shithead' : 'Shithead'),
     link &&
       h(
         'p',
@@ -539,9 +563,9 @@ const setup = (): void => {
       ),
     h('label', { htmlFor: 'name' }, 'Your name'),
     name,
-    !link && h('label', { htmlFor: 'seats-count' }, 'Seats'),
+    !link && h('label', { htmlFor: 'seats-count' }, 'Players'),
     !link && seats,
-    h('div', { class: 'row' }, go),
+    h('div', { class: 'row' }, !link && solo, go),
     status,
     warnings,
     h(

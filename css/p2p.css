@@ -5,7 +5,7 @@
     color: #f8fafc;
 }
 body { margin: 0; }
-main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+main, .rules { max-width: 60rem; margin: 0 auto; padding: 1rem; }
 h1 { margin: 0 0 1rem; font-size: 1.5rem; }
 h2 { margin: 1.5rem 0 .5rem; font-size: 1rem; }
 label { display: block; margin: .75rem 0 .25rem; }

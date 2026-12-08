@@ -70,7 +70,7 @@ if (role === 'host') {
     });
 
   console.log(
-    roomLink(rest[1] ?? 'http://127.0.0.1:8081/p2p.html', {
+    roomLink(rest[1] ?? 'http://127.0.0.1:8081/', {
       secret: room.secret,
       host: room.host,
     })
