@@ -241,10 +241,16 @@ export const hostRoom = async ({
   codec,
   gatherTimeout = 4000,
   connectTimeout = 30_000,
+  holdTimeout = 10_000,
   onWarning,
   RTCPeerConnection: PeerConnection = globalThis.RTCPeerConnection,
 }: RoomOptions & {
   secret?: string;
+  /**
+   * How long a connection still being made keeps its place in a full room, in milliseconds. After it, the place goes
+   * to the next to ask.
+   */
+  holdTimeout?: number;
   /** The key this host signs its answers with. With none, a new one is made, and old links stop working. */
   identity?: HostIdentity;
   /** How many peers may be in the room at once, counting those still connecting. */
@@ -256,7 +262,8 @@ export const hostRoom = async ({
     host = await hostIdOf(signing),
     peers: Set<Peer> = new Set(),
     // Connections that have been answered and haven't opened yet.
-    connecting: Set<RTCPeerConnection> = new Set(),
+    //  Each with when it was begun, oldest first.
+    connecting: Map<RTCPeerConnection, number> = new Map(),
     // The answer to each offer, by the offer itself: a joiner says its offer again until it hears back, and through
     //  every tracker, and each of those must get the one answer.
     answers: Map<
@@ -286,10 +293,15 @@ export const hostRoom = async ({
         return sealed(offer, { refused: 'full' });
       }
 
-      // A place taken only by a connection still being made goes to the newcomer: one that was going to open has
-      //  nearly always done so by now, and one that never will mustn't keep anybody out.
+      // A place taken only by a connection still being made is kept for a while, so that a joiner part-way in can't be
+      //  pushed out by whoever asks next, and then goes to the newcomer: one that was going to open has nearly always
+      //  done so by then, and one that never will mustn't keep the place for as long as it is allowed to try.
       if (peers.size + connecting.size >= maxPeers) {
-        const [oldest] = connecting;
+        const [[oldest, begun]] = connecting;
+
+        if (Date.now() - begun < holdTimeout) {
+          return sealed(offer, { refused: 'full' });
+        }
 
         connecting.delete(oldest);
         oldest.close();
@@ -302,7 +314,7 @@ export const hostRoom = async ({
           }
         };
 
-      connecting.add(connection);
+      connecting.set(connection, Date.now());
 
       try {
         const channel = openChannel(connection);
@@ -402,7 +414,7 @@ export const hostRoom = async ({
       answers.forEach(({ timer }) => clearTimeout(timer));
       answers.clear();
 
-      [...connecting].forEach((connection) => connection.close());
+      [...connecting.keys()].forEach((connection) => connection.close());
       connecting.clear();
 
       [...peers].forEach((peer) => peer.close());

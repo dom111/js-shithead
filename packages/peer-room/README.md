@@ -73,6 +73,7 @@ await host.request('hello', { name: 'Kit' }); // { welcome: 'Kit' }
 | `host`             | `joinRoom`             | required           | The id of the host's key, from the link                            |
 | `identity`         | `hostRoom`             | a new one          | The host's signing key: keep it for old links to go on working     |
 | `maxPeers`         | `hostRoom`             | no limit           | Later joiners get `RoomRefused`                                    |
+| `holdTimeout`      | `hostRoom`             | 10 000 ms          | How long a connection still being made keeps its place when full   |
 | `timeout`          | `joinRoom`             | 60 000 ms          | How long to look for the host before `RoomNotFound`                |
 | `signal`           | `joinRoom`             |                    | An `AbortSignal` to give up with                                   |
 
@@ -85,7 +86,9 @@ wouldn't connect: some won't without a TURN server) or `RoomRefused`.
   one.
 - **Stop the host cheating.** The host's page holds whatever it holds.
 - **Keep out anyone who has the link.** The link is the invitation: whoever has it can join, until the room is full
-  or stops listening.
+  or stops listening. They can also keep others out of a room with a limit, by taking its places or by asking for
+  them without end, and can see the addresses of those who join later. A room that has to shut somebody out needs a
+  new link.
 - **Notice a vanished peer quickly.** A page that closes cleanly says so; one that is killed is noticed when ICE gives
   up, tens of seconds later. Send your own heartbeat if that matters.
 - **Connect joiners to each other.** It is a star, with the host in the middle.

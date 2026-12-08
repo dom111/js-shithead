@@ -211,7 +211,7 @@ test('nobody hosting, a full room and two networks that will not connect each sa
     RoomNotFound
   );
 
-  const room = await hostRoom({ ...options(), maxPeers: 1, onPeer: () => {} }),
+  const room = await hostRoom({ ...options(), maxPeers: 1, holdTimeout: 250, onPeer: () => {} }),
     first = await joinRoom({ ...options(), secret: room.secret, host: room.host });
 
   await assert.rejects(
@@ -223,7 +223,7 @@ test('nobody hosting, a full room and two networks that will not connect each sa
   first.close();
   await tick();
 
-  // And one held only by a connection that never opened is given to whoever comes next.
+  // One held only by a connection that never opened is kept for a while, and then given to whoever comes next.
   FakeConnection.connects = false;
 
   await assert.rejects(
@@ -232,6 +232,12 @@ test('nobody hosting, a full room and two networks that will not connect each sa
   );
 
   FakeConnection.connects = true;
+
+  await assert.rejects(
+    joinRoom({ ...options(), secret: room.secret, host: room.host }),
+    RoomRefused
+  );
+  await tick(250);
 
   const second = await joinRoom({ ...options(), secret: room.secret, host: room.host });
 
@@ -298,7 +304,7 @@ test('a room closed, or a join given up, while a connection is being made leaves
   assert.equal(made, before);
 });
 
-test('a flood of offers from somebody with the link shuts nobody out', async () => {
+test('a flood of offers costs the room a bounded amount, and a joiner part-way in keeps its place', async () => {
   const warnings: string[] = [],
     peers: Peer[] = [],
     room = await hostRoom({
@@ -333,8 +339,41 @@ test('a flood of offers from somebody with the link shuts nobody out', async () 
   assert.equal(warnings.filter((warning) => warning.includes('more offers')).length, 1);
 
   host.close();
-  flood.close();
   room.close();
+  await tick();
+
+  // In a room with one place, offers that arrive while a joiner is connecting don't take the place from it.
+  const small = await hostRoom({ ...options('small'), maxPeers: 1, onPeer: () => {} }),
+    keys = await deriveRoomKeys('small', small.secret),
+    crowd = new BroadcastChannel(
+      `peer-room:${Array.from(keys.topic, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+    ),
+    offers = await Promise.all(
+      Array.from({ length: 20 }, (_, offer) =>
+        seal(keys.key, 'offer', { v: 1, id: `crowd-${offer}`, sdp: 'nowhere' })
+      )
+    );
+
+  let crowded = false;
+
+  // The crowd's offers go out the moment the joiner's is heard, so they reach the host while it is answering.
+  crowd.onmessage = ({ data }): void => {
+    if (data?.kind !== 'offer' || crowded) {
+      return;
+    }
+
+    crowded = true;
+    offers.forEach((offer) => crowd.postMessage({ kind: 'offer', from: 'crowd', offer }));
+  };
+
+  const joining = joinRoom({ ...options('small'), secret: small.secret, host: small.host });
+
+  (await joining).close();
+  assert.ok(crowded);
+
+  crowd.close();
+  flood.close();
+  small.close();
   await tick();
 
   assert.equal(open(), 0);
