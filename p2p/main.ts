@@ -543,6 +543,8 @@ const setup = (): void => {
       say(
         error instanceof RoomNotFound
           ? 'Nobody answered. The link may be wrong, or the host may have closed the page.'
+          : error instanceof ConnectionFailed && error.sameNetwork
+          ? 'The host is there, but you couldn\'t be connected directly. You seem to be on the same network as the host, and some networks won\'t connect two of their own devices this way. It may work with one of you on another network (mobile data, say), or with a TURN server under Connection.'
           : error instanceof ConnectionFailed
           ? "The host is there, but your two networks wouldn't connect directly. Another network (a phone's hotspot, say) may work, or a TURN server under Connection."
           : error instanceof RoomRefused

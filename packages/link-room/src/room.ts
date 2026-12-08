@@ -80,13 +80,32 @@ export class ConnectionFailed extends Error {
    * ends' addresses, which each end was sent anyway.
    */
   readonly tried: string[];
+  /**
+   * Whether both ends gave the same public address, so are probably on one network: some networks won't connect two
+   * of their own devices this way, and that wants saying differently.
+   */
+  readonly sameNetwork: boolean;
 
   constructor(message: string, tried: string[] = []) {
     super(message);
 
     this.tried = tried;
+    this.sameNetwork = sharesAddress(tried);
   }
 }
+
+// Whether the two ends' lines of candidates name one server-reflexive address between them.
+const sharesAddress = (tried: string[]): boolean => {
+  const reflexive = (name: string): string[] =>
+      (tried.find((line) => line.startsWith(`${name}: `)) ?? '')
+        .slice(name.length + 2)
+        .split('; ')
+        .filter((candidate) => candidate.endsWith('typ srflx'))
+        .map((candidate) => candidate.split(' ')[0]),
+    theirs = new Set(reflexive('theirs'));
+
+  return reflexive('mine').some((address) => theirs.has(address));
+};
 
 // Each pair of addresses a connection tried, and how far it got, while the connection is still there to ask.
 const tried = async (connection: RTCPeerConnection): Promise<string[]> => {

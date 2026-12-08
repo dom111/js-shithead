@@ -378,3 +378,21 @@ test('a flood of offers costs the room a bounded amount, and a joiner part-way i
 
   assert.equal(open(), 0);
 });
+
+test('a failed join says when both ends gave the same public address', () => {
+  const failed = (mine: string, theirs: string): ConnectionFailed =>
+    new ConnectionFailed('no', [`mine: ${mine}`, `theirs: ${theirs}`, 'host a to host b: in-progress']);
+
+  assert.ok(
+    failed(
+      '192.168.1.2 5000 typ host; 203.0.113.7 5000 typ srflx',
+      'x.local 6000 typ host; 203.0.113.7 6000 typ srflx'
+    ).sameNetwork
+  );
+  assert.ok(
+    !failed('192.168.1.2 5000 typ host; 203.0.113.7 5000 typ srflx', '198.51.100.9 6000 typ srflx').sameNetwork
+  );
+  // The same local address behind two different routers says nothing.
+  assert.ok(!failed('192.168.1.2 5000 typ host', '192.168.1.2 6000 typ host').sameNetwork);
+  assert.ok(!new ConnectionFailed('no').sameNetwork);
+});
